@@ -36,5 +36,47 @@ body {
 .solo-stretto { display: none; }
 body.stretto .solo-stretto { display: inline-block; background: var(--carta); color: var(--inchiostro); }
 
+/* Telefono in realtà aumentata: tasti e levette sopra la scena (dom-overlay) */
+#comandi-ar { position: fixed; inset: 0; color: var(--inchiostro); font-family: "Atkinson", sans-serif; user-select: none; -webkit-user-select: none; }
+#comandi-ar button {
+  min-height: 48px; padding: 0 14px; font: 700 17px "Atkinson", sans-serif;
+  color: var(--carta); background: var(--inchiostro); border: 2px solid var(--carta); border-radius: 3px;
+}
+.ar-alto { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ar-alto .ar-esci { margin-left: auto; }
+.ar-scelta { display: inline-flex; }
+.ar-scelta button + button { margin-left: -2px; }
+#comandi-ar .ar-scelta button[aria-pressed="false"] { background: var(--carta); color: var(--inchiostro); border-color: var(--inchiostro); }
+.ar-pad {
+  position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); width: 140px; height: 140px; border-radius: 50%;
+  background: rgba(251, 250, 244, 0.55); border: 3px solid var(--inchiostro); touch-action: none;
+}
+.ar-pad[data-pad="s"] { left: 20px; }
+.ar-pad[data-pad="d"] { right: 20px; }
+.ar-pomo { position: absolute; left: 39px; top: 39px; width: 56px; height: 56px; border-radius: 50%; background: var(--inchiostro); pointer-events: none; }
+.ar-nome {
+  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 8px; white-space: nowrap;
+  font: 700 16px "Atkinson", sans-serif; background: var(--carta); padding: 3px 8px; border-radius: 3px; pointer-events: none;
+}
+.ar-guida {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(calc(100vw - 32px), 520px); max-height: calc(100vh - 32px); overflow: auto;
+  background: var(--carta); border: 3px solid var(--inchiostro); padding: 18px 20px; font-size: 17px; line-height: 1.35;
+}
+/* Finestra «Comandi» a schede (comandi.js) */
+.cm-testa { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cm-testa h2 { font: 700 24px "Bitter", Georgia, serif; margin: 0; }
+.cm-tipo { display: inline-flex; }
+#comandi-ar .cm-tipo button, #comandi-ar .cm-schede button { min-height: 44px; padding: 0 10px; font-size: 15px; }
+#comandi-ar .cm-tipo button + button { margin-left: -2px; }
+#comandi-ar .cm-tipo button[aria-pressed="false"], #comandi-ar .cm-schede button[aria-selected="false"] { background: var(--carta); color: var(--inchiostro); border-color: var(--inchiostro); }
+.cm-schede { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+.cm-schede button { flex: none; }
+.cm-figura { display: block; width: 100%; height: auto; max-height: 36vh; object-fit: contain; margin: 6px 0; border: 2px solid #D8E0EC; background: #F1F3F6; }
+.cm-titolo { font: 700 19px "Atkinson", sans-serif; margin: 6px 0 4px; }
+.cm-testo p { margin: 0 0 6px; }
+.cm-piede { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.cm-piede .cm-n { flex: 1; text-align: center; color: var(--inchiostro-2); }
+#comandi-ar .cm-piede button:disabled { opacity: 0.35; }
+
 /* Il testo delle pagine resta leggibile dai lettori di schermo */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

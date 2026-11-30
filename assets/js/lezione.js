@@ -168,7 +168,7 @@ window.Lezione = (function () {
   function finestra(h, testoVR) {
     const vr = Motore.presente(); const vera = vr && Motore.scalaVera();
     return [
-      { t: 'zona', id: 'finestra', h, testo: !vr ? '' : vera ? 'Levetta sinistra: cammini verso dove guardi. Levetta destra: di lato giri, avanti e indietro sali e scendi. Oppure punta una pedana e premi il grilletto. Premi la levetta per tornare alla pedana.' : `${testoVR || 'Punta la sfera d\'oro, tieni premuto il grilletto e muovi la mano.'} Per spostare il modellino stringi il tasto laterale; con la levetta lo allontani e lo giri.` },
+      { t: 'zona', id: 'finestra', h, testo: !vr ? '' : vera ? 'Levetta sinistra: cammini verso dove guardi. Levetta destra: di lato giri, avanti e indietro sali e scendi. Oppure punta una pedana e premi il grilletto. Premi la levetta per tornare alla pedana.' : `${testoVR || 'Punta la sfera d\'oro, tieni premuto il grilletto e muovi la mano.'} Per spostare libro e modellino, guarda i Comandi: il tasto è in fondo alla pagina destra.` },
       ...(vr ? [{ t: 'bottoni', h: 76, size: 34, lista: [{ id: 'vr:scala', testo: vera ? 'Torna al modellino' : 'Vai a grandezza vera', on: true }] }] : []),
     ];
   }
