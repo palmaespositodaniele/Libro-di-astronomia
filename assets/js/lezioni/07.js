@@ -239,7 +239,7 @@
 
   /* La prova: dal ponte, col Sole vero. Nel cannocchiale a sinistra l'orizzonte diretto,
      a destra quello che manda lo specchio grande, spostato della lettura ------------------------- */
-  const pr = { dec: 0, vetrini: false, t: 0, esito: null, sole: null, letto: null, ctrl: null, acc: 0, scatto: false, ridisegno: 0, abbaglio: false, preparato: false };
+  const pr = { dec: 0, vetrini: false, t: 0, esito: null, sole: null, letto: null, tiene: null, acc: 0, scatto: false, ridisegno: 0, abbaglio: false, preparato: false };
   // Le misure fatte restano fra una visita e l'altra, per lo Scopri
   const salvate = Libro.stato(N).misure || {};
   if (salvate.sole) pr.sole = salvate.sole;
@@ -304,15 +304,68 @@
     texLente.needsUpdate = true;
   }
 
-  // In VR, a grandezza vera: il sestante nella mano sinistra, con la vista del cannocchiale sopra
+  /* In VR, a grandezza vera (come in «Al comando», tappa 8): il sestante sta su un leggio accanto a chi osserva.
+     Si prende con una mano (tasto laterale o grilletto, con la mano vicina o puntandolo col raggio) e lo si porta
+     all'occhio: allora davanti all'occhio compare il mirino. La levetta della mano che lo tiene lo regola:
+     avanti e indietro l'alidada, un grado a scatto; di lato il tamburo. Lasciato, torna sul leggio */
   const inMano = new THREE.Group(); inMano.matrixAutoUpdate = false; inMano.visible = false;
   const sestanteMano = sestante(1, () => {}, null, { raggi: false });
   sestanteMano.rotation.y = -Math.PI / 2; sestanteMano.position.set(0, 0.03, -0.04);
-  const oculare = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.1), new THREE.MeshBasicMaterial({ map: texLente }));
-  oculare.position.set(0, 0.17, -0.12); oculare.rotation.x = -0.35;
-  inMano.add(sestanteMano, oculare);
+  inMano.add(sestanteMano);
+  const leggioS = new THREE.Group(); leggioS.visible = false;
+  {
+    const legno = new THREE.MeshLambertMaterial({ color: 0x8a6440 });
+    const asta = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.95, 10), legno); asta.position.y = 0.475; leggioS.add(asta);
+    const piano = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.28), legno); piano.position.y = 0.96; leggioS.add(piano);
+  }
+  const TOP_LEGGIO = 0.975;
+  const aloneS = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.005, 8, 40), new THREE.MeshBasicMaterial({ color: 0xE3C878, transparent: true, opacity: 0.3, toneMapped: false }));
+  aloneS.rotation.x = Math.PI / 2; aloneS.position.y = 0.985; leggioS.add(aloneS);
+  // il mirino: la vista del cannocchiale davanti all'occhio, quando il sestante è all'occhio
+  const mirinoVR = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34 * LH / LW), new THREE.MeshBasicMaterial({ map: texLente, depthTest: false, depthWrite: false, toneMapped: false }));
+  mirinoVR.renderOrder = 9500; mirinoVR.position.set(0, 0, -0.42); mirinoVR.visible = false;
+  let mirinoAttaccato = false; let ultimoFrame = 0;
+  // il mirino sta sulla camera: se la prova non gira più (cambio di pagina), sparisce da solo
+  mirinoVR.onBeforeRender = () => { if (performance.now() - ultimoFrame > 250) mirinoVR.visible = false; };
+  // posa a riposo: sul piano del leggio, il cannocchiale verso il Sole; la base dello strumento appoggiata sul piano
+  let sottoMano = null; // quanto scende lo strumento sotto il punto della mano (dal suo ingombro)
+  const _M = new THREE.Matrix4(); const _p = new THREE.Vector3(); const _q = new THREE.Vector3(); const _d = new THREE.Vector3();
+  function misuraStrumento() {
+    const m0 = inMano.matrix.clone(); inMano.matrix.identity(); inMano.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(inMano).applyMatrix4(inMano.matrixWorld.clone().invert()); // nel sistema della mano
+    inMano.matrix.copy(m0); inMano.updateMatrixWorld(true);
+    sottoMano = { y: -b.min.y + 0.005, centro: b.getCenter(new THREE.Vector3()) };
+  }
+  function riposo(out) {
+    if (!sottoMano) misuraStrumento();
+    leggioS.updateMatrix();
+    return out.copy(leggioS.matrix).multiply(_M.makeTranslation(0, TOP_LEGGIO + sottoMano.y, 0));
+  }
+  const mani = new Map(); // controller → fonte (gamepad), visti dalla levetta
+  const vibraS = (f, forza, ms) => { try { f.gamepad.hapticActuators[0].pulse(forza, ms); } catch (e) { /* niente vibrazione */ } };
+  // Prendere e lasciare: la mano vicina allo strumento, o il raggio puntato su di lui
+  function presaSestante() {
+    if (!sottoMano) misuraStrumento();
+    const centro = _p.copy(sottoMano.centro).applyMatrix4(inMano.matrix); // nel sistema della scena (radice)
+    let vicina = false;
+    mani.forEach((f, c) => {
+      const g = f && f.gamepad; if (!g) return;
+      const premuto = !!((g.buttons[0] && g.buttons[0].pressed) || (g.buttons[1] && g.buttons[1].pressed));
+      const prima = !!c.userData.sestPremuto; c.userData.sestPremuto = premuto;
+      if (pr.tiene === c) { if (!premuto) { pr.tiene = null; vibraS(f, 0.3, 25); } return; }
+      if (pr.tiene) return;
+      const mano = _q.setFromMatrixPosition(c.matrixWorld);
+      const vicino = mano.distanceTo(centro) < 0.25;
+      _d.set(0, 0, -1).transformDirection(c.matrixWorld);
+      const lungo = centro.clone().sub(mano).dot(_d);
+      const punta = lungo > 0 && lungo < 4 && centro.clone().sub(mano).addScaledVector(_d, -lungo).length() < 0.15;
+      if (vicino || punta) vicina = true;
+      if (premuto && !prima && (vicino || punta)) { pr.tiene = c; vibraS(f, 0.6, 40); }
+    });
+    aloneS.material.opacity = pr.tiene || vicina ? 0.95 : 0.3;
+  }
 
-  /* Il sestante vero (sestante3d.js): sul ponte davanti agli occhi, e nel visore nella mano sinistra al posto
+  /* Il sestante vero (sestante3d.js): sul ponte davanti agli occhi, e nel visore sul leggio e in mano al posto
      di quello schematico. Si carica alla prima visita della prova; finché non c'è, resta lo schematico */
   const vero = { banco: null, mano: null, chiesto: false };
   const banco = new THREE.Group(); banco.visible = false;
@@ -324,7 +377,8 @@
       vero.mano = nuovo();
       // L'impugnatura del modello (dietro il telaio, sotto il perno) va nel pugno, come quella schematica
       vero.mano.g.rotation.y = -Math.PI / 2; vero.mano.g.position.set(0.013, 0.05, -0.01);
-      inMano.add(vero.mano.g); sestanteMano.visible = false;
+      inMano.add(vero.mano.g); sestanteMano.visible = false; inMano.remove(sestanteMano);
+      sottoMano = null; // lo strumento è cambiato: si rimisura per posarlo sul leggio
       Motore.ridisegna();
     }).catch(() => { /* senza modello resta il sestante schematico */ });
   }
@@ -333,6 +387,9 @@
     const a = sole().a * RAD;
     banco.position.set(0.45 * Math.sin(a), Scene.OCCHIO + 0.01, -0.45 * Math.cos(a));
     banco.rotation.y = -a;
+    // nel visore: il leggio mezzo metro verso il Sole e un po' a destra, per non coprire l'orizzonte
+    leggioS.position.set(0.45 * Math.sin(a) + 0.25 * Math.cos(a), 0, -0.45 * Math.cos(a) + 0.25 * Math.sin(a));
+    leggioS.rotation.y = -a;
   }
 
   const PASSO_MIN = -3000; const PASSO_MAX = 72000; // decimi di primo: da −5° a 120°
@@ -344,28 +401,42 @@
     pr.t += dt;
     disegnaLente();
     if (pr.ridisegno > 0) { pr.ridisegno -= dt; if (pr.ridisegno <= 0) Motore.ridisegna(); }
-    const vera = Motore.presente() && Motore.scalaVera() && pr.ctrl;
-    inMano.visible = !!vera;
+    ultimoFrame = performance.now();
+    const vera = Motore.presente() && Motore.scalaVera();
+    inMano.visible = vera; leggioS.visible = vera;
+    let allOcchio = false;
     if (vera) {
-      inMano.matrix.copy(pr.ctrl.matrixWorld); inMano.matrixWorldNeedsUpdate = true;
+      presaSestante();
+      if (pr.tiene) inMano.matrix.copy(pr.tiene.matrixWorld); else riposo(inMano.matrix);
+      inMano.matrixWorldNeedsUpdate = true;
       if (vero.mano) vero.mano.poni(pr.dec / 600, pr.vetrini);
       else posaSestanti(pr.dec / 600, pr.vetrini, [sestanteMano.userData.copia]);
-    }
-    // Il sestante davanti agli occhi è per lo schermo: nel visore c'è quello in mano
+      // all'occhio: lo strumento in mano a meno di 30 cm dagli occhi
+      if (pr.tiene) {
+        const cam = Motore.prove.camera;
+        if (!mirinoAttaccato) { cam.add(mirinoVR); mirinoAttaccato = true; }
+        allOcchio = _p.setFromMatrixPosition(pr.tiene.matrixWorld).distanceTo(cam.getWorldPosition(_q)) < 0.3;
+        if (allOcchio && !mirinoVR.visible) vibraS(mani.get(pr.tiene) || {}, 0.3, 30);
+      }
+    } else { pr.tiene = null; mani.clear(); }
+    mirinoVR.visible = allOcchio;
+    // Il sestante davanti agli occhi è per lo schermo: nel visore c'è quello sul leggio
     banco.visible = !!vero.banco && !Motore.presente();
     return !!vero.banco && vero.banco.poni(pr.dec / 600, pr.vetrini);
   }
-  // Levetta destra: di lato gira il tamburo (più spinta, più veloce), avanti e indietro un grado alla volta
+  /* Levetta della mano che tiene il sestante (uguale in «Al comando»): di lato gira il tamburo, più veloce quanto più
+     si spinge (a fondo 30′ al secondo); avanti e indietro l'alidada, un grado a scatto. L'altra mano cammina e gira */
   function levaProva(f, ax, dt, c) {
-    if (f.handedness === 'left') { pr.ctrl = c; return false; }
+    mani.set(c, f);
+    if (pr.tiene !== c) return false;
     if (Math.abs(ax[0]) > 0.15) {
       pr.acc += Math.sign(ax[0]) * Math.abs(ax[0]) ** 3 * 300 * dt;
       const n = Math.trunc(pr.acc); if (n) { pr.acc -= n; muovi(n); }
     }
-    if (Math.abs(ax[1]) > 0.6 && !pr.scatto) { pr.scatto = true; muovi(-Math.sign(ax[1]) * 600); } else if (Math.abs(ax[1]) < 0.3) pr.scatto = false;
+    if (Math.abs(ax[1]) > 0.6 && !pr.scatto) { pr.scatto = true; muovi(-Math.sign(ax[1]) * 600); vibraS(f, 0.35, 25); } else if (Math.abs(ax[1]) < 0.3) pr.scatto = false;
     return true;
   }
-  const ponteProva = Scene.ponte({ frame: framaProva, leva: levaProva, extra: (radice) => radice.add(inMano, banco) });
+  const ponteProva = Scene.ponte({ frame: framaProva, leva: levaProva, extra: (radice) => radice.add(inMano, banco, leggioS) });
   // Il Sole a 20° di altezza, la mattina del giorno scelto; se lì non ci arriva, al largo di Procida
   function preparaCielo() {
     let t = Cielo.oraColSole(20);
@@ -533,7 +604,7 @@
         ],
         dx: [
           { t: 'zona', id: 'lente', h: LH },
-          { t: 'zona', id: 'finestra', h: 360, testo: !vr ? '' : Motore.scalaVera() ? 'Il sestante è nella mano sinistra. Levetta destra: di lato il tamburo, avanti e indietro un grado.' : 'Vai a grandezza vera: il sestante passa nella tua mano sinistra.' },
+          { t: 'zona', id: 'finestra', h: 360, testo: !vr ? '' : Motore.scalaVera() ? 'Il sestante è sul leggio accanto a te: prendilo (tasto laterale o grilletto) e portalo all\'occhio. Con la levetta di quella mano: avanti e indietro l\'alidada, un grado a scatto; di lato il tamburo.' : 'Vai a grandezza vera: il sestante ti aspetta su un leggio accanto a te.' },
           ...bottoneScala(vr),
           { t: 'riquadro', size: 34, testo: istruzioni() },
         ],
