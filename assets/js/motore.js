@@ -666,6 +666,13 @@ window.Motore = (function () {
     s.z = Math.max(-3.2 - POS_MODELLO.z, Math.min(-0.5 - POS_MODELLO.z, s.z));
   }
   let afferra = null; let daSalvare = false;
+  // Misura del modellino: si cambia con due mani (visore) o due dita (telefono); resta salvata
+  const SCALA_MOD = [0.3, 2.5];
+  const tieniScala = (s) => Math.min(SCALA_MOD[1], Math.max(SCALA_MOD[0], s));
+  let scalaMod = tieniScala(Number(Libro.stato('vr').modS) || 1);
+  const salvaScala = () => Libro.aggiorna('vr', { modS: Math.round(scalaMod * 1000) / 1000 });
+  // Telefono: un dito trascina modellino o libro, due dita ne cambiano misura e verso
+  let trascinaTel = null; let dueDita = null;
 
   /* Anche il libro si sposta: puntalo e stringi il tasto laterale. Con la levetta, tenendolo,
      si allontana (avanti e indietro) o si ingrandisce (di lato); con due mani si allarga o si stringe. Posto e misura restano salvati:
@@ -786,7 +793,7 @@ window.Motore = (function () {
       if (mondo) mondoScena.add(mondo.radice);
       rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
     }
-    afferra = null; presaLibro = null;
+    afferra = null; presaLibro = null; trascinaTel = null; dueDita = null;
     stanza.visible = !vera && !mista;
     if (renderer.xr.isPresenting) scene.background = sfondoVR(vera);
     sostegno.fascio.visible = modo === 'modello';
@@ -850,7 +857,8 @@ window.Motore = (function () {
     manico.rotation.x = -Math.PI / 2; manico.position.z = -0.03;
     c.add(manico);
     c.visible = false;
-    c.addEventListener('connected', (e) => { c.visible = true; c.userData.fonte = e.data; });
+    // Una mano senza controller ha il suo raggio, ma non il manico disegnato
+    c.addEventListener('connected', (e) => { c.visible = true; c.userData.fonte = e.data; manico.visible = !e.data.hand; });
     c.addEventListener('disconnected', () => { c.visible = false; c.userData.fonte = null; });
     // Tasto laterale: si prende il modellino e lo si porta dove si vuole
     c.addEventListener('squeezestart', () => {
@@ -868,8 +876,7 @@ window.Motore = (function () {
       afferra = { c, da: manoNelRig(c, new THREE.Vector3()), base: spostaMod.clone() };
     });
     c.addEventListener('squeezeend', () => {
-      if (presaLibro && presaLibro.due && presaLibro.due.c === c) { presaLibro.due = null; salvaLibro(); return; }
-      if (presaLibro && presaLibro.c === c) { lasciaLibro(); return; }
+      if (lasciaLibroMano(c)) return;
       if (afferra && afferra.c === c) { afferra = null; salvaSposta(); }
     });
     c.addEventListener('selectstart', () => {
@@ -877,6 +884,7 @@ window.Motore = (function () {
       if (guidaVR.m.visible) { c.updateMatrixWorld(true); premiGuida(c); c.userData.chiusa = true; return; }
       c.userData.chiusa = false;
       c.updateMatrixWorld(true); // la posizione di questo istante, non del fotogramma prima
+      if (presaDiretta(c)) return;
       const h = colpoVR(c);
       if (!h) return;
       if (h.stazione) salto = { tempo: 0, fatto: false, azione: () => posa(h.stazione) };
@@ -889,6 +897,7 @@ window.Motore = (function () {
     });
     c.addEventListener('selectend', () => {
       if (c.userData.chiusa) { c.userData.chiusa = false; return; }
+      if (lasciaDiretta(c)) return;
       const pronto = clic && clic.c === c && performance.now() - clic.t < 350 ? clic.tocchi : null;
       if (clic && clic.c === c) clic = null;
       rilascia();
@@ -896,8 +905,140 @@ window.Motore = (function () {
       if (pronto) agisci(`t:${pronto.join(',')}`);
     });
     rig.add(c);
-    controller.push({ c, linea });
+    controller.push({ c, linea, manico });
   });
+
+  /* Mani senza controller (hand-tracking). Il pizzico (pollice e indice) arriva come il grilletto, dal raggio della mano:
+     preme i pulsanti, e su modellino e libro li prende come il tasto laterale. Con due mani si cambia la misura
+     e si gira il modellino. La punta dell'indice preme i pulsanti della pagina toccandoli */
+  const mani = [0, 1].map((i) => { const h = renderer.xr.getHand(i); rig.add(h); return h; });
+  const pallina = new THREE.SphereGeometry(0.008, 8, 6); const matMano = new THREE.MeshBasicMaterial({ color: COL.inchiostro });
+  // Nella VR piena le mani si vedono come palline sulle giunture; in realtà mista si vedono le mani vere
+  function vestiMano(h) {
+    Object.values(h.joints).forEach((j) => { if (!j.userData.pallina) { j.userData.pallina = true; j.add(new THREE.Mesh(pallina, matMano)); } });
+  }
+  const manoDi = (c) => { const f = c.userData.fonte; return !!(f && f.hand); };
+  function lasciaLibroMano(c) {
+    if (presaLibro && presaLibro.due && presaLibro.due.c === c) { presaLibro.due = null; salvaLibro(); return true; }
+    if (presaLibro && presaLibro.c === c) { lasciaLibro(); return true; }
+    return false;
+  }
+  function prendiLibroMano(c) {
+    if (presaLibro && presaLibro.c !== c) {
+      const d = vMano.setFromMatrixPosition(presaLibro.c.matrixWorld).distanceTo(vScala.setFromMatrixPosition(c.matrixWorld));
+      presaLibro.due = { c, d0: Math.max(0.05, d), s0: libroVR.scala };
+    } else prendiLibro(c);
+  }
+  /* Presa senza controller: la mano col pizzico, il telefono col dito. Vale per modellino e libro
+     (sulla carta, fuori dai pulsanti); il resto (pulsanti, sfere d'oro, pedane) fa come il grilletto */
+  function presaDiretta(c) {
+    const f = c.userData.fonte; const mano = manoDi(c); const tel = !!(f && f.targetRayMode === 'screen');
+    if ((!mano && !tel) || leggio.modo === 'vera') return false;
+    if (tel && (trascinaTel || dueDita)) return true; // il secondo dito serve alle due dita
+    const h = colpoVR(c); const adesso = performance.now();
+    if (h && (h.presa || h.tocchi) && modellino.visible && salita >= 1) {
+      if (mano && afferra && afferra.mano && afferra.c !== c) {
+        const pa = manoNelRig(afferra.c, new THREE.Vector3()); const pb = manoNelRig(c, new THREE.Vector3());
+        afferra.due = { c, d0: Math.max(0.05, pa.distanceTo(pb)), s0: scalaMod, a: Math.atan2(pb.z - pa.z, pb.x - pa.x) };
+      } else if (mano) afferra = { c, da: manoNelRig(c, new THREE.Vector3()), base: spostaMod.clone(), mano: true, t: adesso, tocchi: h.tocchi, mosso: 0 };
+      else trascinaTel = { c, tipo: 'mod', y: posModellino(vPunto).y, prec: null, t: adesso, tocchi: h.tocchi, mosso: 0 };
+      return true;
+    }
+    if (h && (h.maniglia || h.stazione || (h.x !== undefined && !libera(h)))) return false;
+    raggioController(c);
+    if (!rc.intersectObject(libro, true)[0]) return false;
+    if (mano) prendiLibroMano(c);
+    else trascinaTel = { c, tipo: 'libro', y: leggio.pos.y, prec: null, t: adesso, mosso: 0 };
+    return true;
+  }
+  function lasciaDiretta(c) {
+    const ora = performance.now();
+    if (afferra && afferra.due && afferra.due.c === c) {
+      // Lasciata la seconda mano, la prima riprende a portare il modellino da dov'è
+      afferra.due = null; afferra.da = manoNelRig(afferra.c, new THREE.Vector3()); afferra.base = spostaMod.clone(); salvaScala();
+      return true;
+    }
+    if (afferra && afferra.mano && afferra.c === c) {
+      // Un pizzico breve e fermo su una parte del modellino è un clic
+      const clicMod = afferra.tocchi && afferra.mosso < 0.02 && ora - afferra.t < 350 ? afferra.tocchi : null;
+      if (afferra.due) salvaScala();
+      afferra = null; salvaSposta();
+      if (clicMod) agisci(`t:${clicMod.join(',')}`);
+      return true;
+    }
+    if (trascinaTel && trascinaTel.c === c) {
+      const T = trascinaTel; trascinaTel = null;
+      if (T.tipo === 'mod') salvaSposta(); else if (T.mosso > 0) fissaLibro();
+      if (T.tocchi && T.mosso < 0.01 && ora - T.t < 350) agisci(`t:${T.tocchi.join(',')}`);
+      return true;
+    }
+    return manoDi(c) && lasciaLibroMano(c);
+  }
+  // Due mani sul modellino: la distanza fa la misura, il giro delle mani (visto dall'alto) lo gira
+  const vM1 = new THREE.Vector3(); const vM2 = new THREE.Vector3();
+  const angoloBreve = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  function dueMani() {
+    const D = afferra.due;
+    manoNelRig(afferra.c, vM1); manoNelRig(D.c, vM2);
+    scalaMod = tieniScala(D.s0 * (vM1.distanceTo(vM2) / D.d0));
+    const a = Math.atan2(vM2.z - vM1.z, vM2.x - vM1.x);
+    modellino.quaternion.premultiply(qLeva.setFromAxisAngle(assey, -angoloBreve(a - D.a)));
+    D.a = a;
+  }
+  // Telefono: il raggio del dito incontra il piano orizzontale all'altezza dell'oggetto; l'oggetto segue quel punto
+  const vPiano = new THREE.Vector3(); const vRaggio = new THREE.Vector3();
+  function pianoDito(y) {
+    postazione.worldToLocal(vPiano.copy(rc.ray.origin));
+    vRaggio.copy(rc.ray.direction).applyQuaternion(postazione.getWorldQuaternion(qPost).invert());
+    if (Math.abs(vRaggio.y) < 0.05) return null;
+    const t = (y - vPiano.y) / vRaggio.y;
+    if (t <= 0 || t > 8) return null;
+    return vPiano.addScaledVector(vRaggio, t);
+  }
+  function seguiDito() {
+    const T = trascinaTel; raggioController(T.c);
+    const P = pianoDito(T.y); if (!P) return;
+    if (!T.prec) { T.prec = P.clone(); return; }
+    // Un passo per fotogramma, non di più: col raggio quasi orizzontale il punto corre lontano
+    let dx = P.x - T.prec.x; let dz = P.z - T.prec.z; const L = Math.hypot(dx, dz);
+    if (L > 0.3) { dx *= 0.3 / L; dz *= 0.3 / L; }
+    T.prec.copy(P); T.mosso += Math.hypot(dx, dz);
+    if (T.tipo === 'mod') { spostaMod.x += dx; spostaMod.z += dz; limitaSposta(); return; }
+    leggio.pos.x += dx; leggio.pos.z += dz;
+    rivolgi(leggio.pos, leggio.rot);
+    if (!leggio.libero) { leggio.libero = true; sostegnoLibro(); }
+  }
+  // La punta dell'indice sulla pagina: preme il pulsante che tocca; per premere di nuovo si allontana il dito
+  const vPunta = new THREE.Vector3(); const vFalange = new THREE.Vector3();
+  function lasciaDito(v) {
+    tenuto = null; clearTimeout(ripetiT);
+    if (v.dito.scorre && scorre) { const id = scorre.zona.id; scorre = null; agisci(`sl:${id}:fine`); }
+    v.dito = null;
+  }
+  function tocchiDito() {
+    controller.forEach((v, i) => {
+      const j = manoDi(v.c) && mani[i].visible ? mani[i].joints : null;
+      const punta = j && j['index-finger-tip']; const falange = j && j['index-finger-phalanx-distal'];
+      if (!punta || !falange) { if (v.dito) lasciaDito(v); return; }
+      punta.getWorldPosition(vPunta); falange.getWorldPosition(vFalange);
+      rc.ray.direction.copy(vPunta).sub(vFalange).normalize();
+      // Il raggio parte 6 cm dietro la punta: la pagina non ferma il dito, che spesso la attraversa
+      rc.ray.origin.copy(vPunta).addScaledVector(rc.ray.direction, -0.06); rc.far = 0.1;
+      const h = colpo(); const d = h ? h.distanza - 0.06 : null; // la punta davanti alla pagina (negativo: dietro)
+      const ora = performance.now();
+      if (v.dito) {
+        // Si lascia allontanando il dito di 2 cm; se il dito esce dalla pagina da dietro, dopo un attimo
+        if (h && d > 0.02) lasciaDito(v);
+        else if (!h) { if (v.dito.d > 0.01 || ora - v.dito.t > 1500) lasciaDito(v); } else { v.dito.d = d; v.dito.t = ora; if (v.dito.scorre) aggiornaCursore(h); }
+        return;
+      }
+      if (h && d < 0.01 && d > -0.05 && h.id && h.id !== 'finestra' && !(h.zona && h.zona.area)) {
+        premi(h);
+        v.dito = { scorre: !!scorre, d, t: ora };
+        if (scorre) scorre.c = null;
+      }
+    });
+  }
 
   const bVR = document.getElementById('entra-vr'); const avvisoVR = document.getElementById('avviso-vr');
   // Realtà mista: come la VR, ma si vede l'aula vera intorno (passthrough). Il pulsante compare
@@ -919,7 +1060,8 @@ window.Motore = (function () {
   function entra(tipo) {
     mista = tipo === 'immersive-ar';
     // Sul telefono la realtà aumentata mostra sopra la scena le levette e i tasti (dom-overlay)
-    const opz = mista ? { optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: ar } } : { optionalFeatures: ['local-floor'] };
+    // Sul visore anche le mani senza controller, se il browser le segue
+    const opz = mista ? { optionalFeatures: ['local-floor', 'dom-overlay', 'hand-tracking'], domOverlay: { root: ar } } : { optionalFeatures: ['local-floor', 'hand-tracking'] };
     navigator.xr.requestSession(tipo, opz).then((s) => {
       renderer.xr.setReferenceSpaceType('local-floor');
       return renderer.xr.setSession(s);
@@ -939,7 +1081,9 @@ window.Motore = (function () {
       { tab: 'Guardare', titolo: 'Muovi il telefono', fig: { tipo: 'telefono', cosa: 'muovi' }, testo: ['Muovi il telefono per guardarti intorno: libro e modellino restano fermi nella stanza.', 'Puoi anche avvicinarti camminando.'] },
       { tab: 'Toccare', titolo: 'Tocca i pulsanti', fig: { tipo: 'telefono', cosa: 'tocca' }, testo: ['Tocca sullo schermo i pulsanti della pagina per sfogliare e scegliere.'] },
       { tab: 'Sfera d\'oro', titolo: 'La sfera d\'oro', fig: { tipo: 'telefono', cosa: 'trascina' }, testo: ['Tocca la sfera d\'oro e trascina il dito per muoverla.'] },
-      { tab: 'Cosa spostare', titolo: 'Modellino o Libro', fig: { tipo: 'telefono', cosa: 'tasti', tasti: ['Modellino', 'Libro'], acceso: 0 }, testo: ['In alto scegli che cosa spostare con le levette: il modellino o il libro.', 'Il tasto acceso è quello scelto.'] },
+      { tab: 'Spostare', titolo: 'Trascina col dito', fig: { tipo: 'telefono', cosa: 'sposta' }, testo: ['Tocca il modellino e trascina il dito: lo porti sul pavimento o sul tavolo, alla stessa altezza.', 'Lo stesso col libro: tocca la carta dove non ci sono pulsanti.'] },
+      { tab: 'Due dita', titolo: 'Due dita: misura e giro', fig: { tipo: 'telefono', cosa: 'due' }, testo: ['Allarga o stringi due dita sullo schermo: il modellino diventa più grande o più piccolo.', 'Ruota le due dita: il modellino gira.', 'Sul libro le due dita ne cambiano la misura.'] },
+      { tab: 'Cosa spostare', titolo: 'Modellino o Libro', fig: { tipo: 'telefono', cosa: 'tasti', tasti: ['Modellino', 'Libro'], acceso: 0 }, testo: ['In alto scegli che cosa spostare con le levette (e con le due dita, se non stai già trascinando): il modellino o il libro.', 'Il tasto acceso è quello scelto.'] },
       { tab: 'Levetta sinistra', titolo: 'Levetta sinistra', fig: { tipo: 'telefono', cosa: 'levette', lato: 's', frecce: { su: 'alzi', giu: 'abbassi', sx: 'a sinistra', dx: 'a destra' } }, testo: ['Su e giù alzi o abbassi; di lato sposti a sinistra o a destra.', 'Una direzione alla volta: quella in cui la spingi di più, finché non la lasci.'] },
       { tab: 'Levetta destra', titolo: 'Levetta destra', fig: { tipo: 'telefono', cosa: 'levette', lato: 'd', frecce: { su: 'allontani', giu: 'avvicini', sx: 'giri', dx: 'giri' } }, testo: ['Su e giù allontani o avvicini.', 'Di lato giri il modellino; se hai scelto il libro, ne cambi la misura.'] },
       { tab: 'Ricentra', titolo: 'Ricentra', fig: { tipo: 'telefono', cosa: 'tasti', tasti: ['Comandi', 'Ricentra', 'Esci'], acceso: 1 }, testo: ['Rimette libro e modellino davanti al telefono.', 'Comandi riapre questa finestra; Esci torna alla pagina normale.'] },
@@ -954,6 +1098,13 @@ window.Motore = (function () {
       { tab: 'Libro', titolo: 'Tenendo il libro', fig: { tipo: 'alto', mano: 'destra', evid: 'levetta', frecce: { su: 'più lontano', giu: 'più vicino', sx: 'più piccolo', dx: 'più grande' } }, testo: ['Mentre stringi il tasto laterale sul libro, la levetta lo allontana o lo avvicina; di lato ne cambia la misura.', 'Con due mani: stringi il tasto laterale anche con l\'altra e allarga o avvicina le mani.'] },
       { tab: 'Ricentra', titolo: 'Ricentra', fig: { tipo: 'alto', mano: 'destra', evid: 'levetta', gesto: 'premi' }, testo: ['Premi la levetta come un tasto: libro e modellino tornano davanti a te.', 'C\'è anche il tasto Ricentra in fondo alla pagina destra.'] },
       { tab: 'Scala vera', titolo: 'A grandezza vera', fig: { tipo: 'due', evid: 'levetta', sx: { su: 'avanti', giu: 'indietro', sx: '', dx: '' }, dx: { su: 'sali', giu: 'scendi', sx: 'giri', dx: 'giri' } }, testo: ['Levetta sinistra: cammini verso dove guardi.', 'Levetta destra: di lato giri a scatti, avanti e indietro sali e scendi.', 'Grilletto su una pedana per saltarci sopra.'] },
+    ],
+    mani: [
+      { tab: 'Pizzico', titolo: 'Pizzico: punta e unisci le dita', fig: { tipo: 'mano', gesto: 'pizzico', raggio: true }, testo: ['Senza controller, dalla mano esce un raggio. Punta un pulsante della pagina e unisci pollice e indice: è come premere il grilletto.', 'Il visore deve vedere bene le mani: tienile davanti a te, in una stanza illuminata.'] },
+      { tab: 'Toccare', titolo: 'Tocca con l\'indice', fig: { tipo: 'mano', gesto: 'dito' }, testo: ['Puoi anche toccare i pulsanti della pagina con la punta dell\'indice, come uno schermo.', 'Per premere di nuovo, allontana prima il dito dalla pagina.'] },
+      { tab: 'Prendere', titolo: 'Pizzica e porta', fig: { tipo: 'mano', gesto: 'porta' }, testo: ['Punta il modellino e tieni unite le dita: finché pizzichi, lo porti con la mano. Un pizzico breve su una parte la sceglie.', 'Il libro si prende allo stesso modo, pizzicando la carta dove non ci sono pulsanti.'] },
+      { tab: 'Due mani', titolo: 'Due mani: misura e giro', fig: { tipo: 'mano', gesto: 'due' }, testo: ['Tenendo il modellino con una mano, pizzicalo anche con l\'altra: allargando le mani diventa più grande, stringendole più piccolo.', 'Ruotando le mani, come un volante steso, il modellino gira.', 'Sul libro le due mani ne cambiano la misura.'] },
+      { tab: 'Ricentra', titolo: 'Ricentra e pedane', fig: { tipo: 'mano', gesto: 'pizzico', raggio: true }, testo: ['Senza controller non ci sono levette. Pizzica il pulsante Ricentra in fondo alla pagina destra: libro e modellino tornano davanti a te.', 'A grandezza vera, pizzica una pedana per saltarci sopra.'] },
     ],
   };
 
@@ -974,7 +1125,7 @@ window.Motore = (function () {
   const pad = { s: { ax: [0, 0] }, d: { ax: [0, 0] }, bersaglio: 'modellino', libroMosso: false };
   const guidaSchermo = ar.querySelector('.ar-guida');
   // Sul telefono si possono vedere anche le schede del controller, con «Controller del visore»
-  const finestraComandi = Comandi.finestraDOM(guidaSchermo, { schede: SCHEDE, tipo: 'telefono', chiudi: () => chiudiGuida() });
+  const finestraComandi = Comandi.finestraDOM(guidaSchermo, { schede: { telefono: SCHEDE.telefono, controller: SCHEDE.controller }, tipo: 'telefono', chiudi: () => chiudiGuida() });
   // I tocchi sui tasti e sulle levette non diventano anche un «grilletto» nella scena
   ar.addEventListener('beforexrselect', (e) => { if (e.target !== ar) e.preventDefault(); });
   ar.addEventListener('click', (e) => {
@@ -1004,6 +1155,36 @@ window.Motore = (function () {
     const fine = (e) => { if (e.pointerId !== dito) return; dito = null; p.ax[0] = 0; p.ax[1] = 0; pomo.style.transform = ''; };
     el.addEventListener('pointerup', fine); el.addEventListener('pointercancel', fine);
   });
+  /* Due dita sullo schermo, fuori da tasti e levette: allargandole si ingrandisce, ruotandole si gira il modellino.
+     Vale per ciò che il primo dito stava trascinando, altrimenti per la scelta in alto (Modellino o Libro) */
+  const ditaAR = new Map();
+  const misuraDita = () => { const [a, b] = [...ditaAR.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+  ar.addEventListener('pointerdown', (e) => {
+    if (e.target !== ar || leggio.modo === 'vera') return;
+    ditaAR.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ditaAR.size !== 2) return;
+    const tipo = trascinaTel ? trascinaTel.tipo : pad.bersaglio === 'libro' || !modellino.visible ? 'libro' : 'mod';
+    if (trascinaTel) { if (trascinaTel.tipo === 'mod') salvaSposta(); else if (trascinaTel.mosso > 0) fissaLibro(); trascinaTel = null; }
+    dueDita = { ...misuraDita(), tipo, s0: tipo === 'mod' ? scalaMod : libroVR.scala };
+  });
+  ar.addEventListener('pointermove', (e) => {
+    if (!ditaAR.has(e.pointerId)) return;
+    ditaAR.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!dueDita || ditaAR.size < 2) return;
+    const m = misuraDita(); const k = m.d / Math.max(20, dueDita.d);
+    if (dueDita.tipo === 'mod') {
+      scalaMod = tieniScala(dueDita.s0 * k);
+      // Sullo schermo y va in giù: il giro delle dita in senso orario gira il modellino in senso orario visto dall'alto
+      modellino.quaternion.premultiply(qLeva.setFromAxisAngle(assey, -angoloBreve(m.a - dueDita.a)));
+      dueDita.a = m.a;
+    } else libroVR.scala = Math.min(2.5, Math.max(0.35, dueDita.s0 * k));
+  });
+  const fineDitaAR = (e) => {
+    if (!ditaAR.delete(e.pointerId)) return;
+    if (ditaAR.size < 2 && dueDita) { if (dueDita.tipo === 'mod') salvaScala(); else salvaLibro(); dueDita = null; }
+  };
+  ar.addEventListener('pointerup', fineDitaAR); ar.addEventListener('pointercancel', fineDitaAR);
+
   // Le scritte sulle levette dicono che cosa fanno adesso
   function aggiornaSchermo() {
     if (!schermo) return;
@@ -1027,12 +1208,14 @@ window.Motore = (function () {
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, depthTest: false, transparent: true }));
     m.renderOrder = 998; m.visible = false; scene.add(m);
-    return { m, cv, tex, i: 0, zone: [] };
+    return { m, cv, tex, i: 0, zone: [], serie: 'controller' };
   })();
+  // Con le mani senza controller il foglio mostra le schede delle mani
+  const schedeVR = () => SCHEDE[guidaVR.serie];
   function disegnaGuidaVR() {
     const g = guidaVR;
-    g.i = Math.max(0, Math.min(SCHEDE.controller.length - 1, g.i));
-    const r = Comandi.pannello(g.cv, SCHEDE.controller, g.i);
+    g.i = Math.max(0, Math.min(schedeVR().length - 1, g.i));
+    const r = Comandi.pannello(g.cv, schedeVR(), g.i, g.serie === 'mani' ? 'Punta e pizzica (pollice e indice) · o tocca con l\'indice' : null);
     g.zone = r.zone; g.tex.needsUpdate = true;
     g.m.scale.set(1.1, (1.1 * r.H) / r.W, 1);
   }
@@ -1047,20 +1230,21 @@ window.Motore = (function () {
   }
   function sfogliaGuida(passo) {
     const n = guidaVR.i + passo;
-    if (n < 0 || n >= SCHEDE.controller.length) return;
+    if (n < 0 || n >= schedeVR().length) return;
     guidaVR.i = n; disegnaGuidaVR();
   }
   function premiGuida(c) {
     const id = puntaGuida(c);
     if (!id || id === 'chiudi') { chiudiGuida(); return; }
     if (id === 'prec') sfogliaGuida(-1);
-    else if (id === 'succ' || id === 'foglio') sfogliaGuida(id === 'foglio' && guidaVR.i === SCHEDE.controller.length - 1 ? 0 : 1);
+    else if (id === 'succ' || id === 'foglio') sfogliaGuida(id === 'foglio' && guidaVR.i === schedeVR().length - 1 ? 0 : 1);
     else if (id.startsWith('scheda:')) { guidaVR.i = Number(id.slice(7)); disegnaGuidaVR(); }
   }
   const vGuida = new THREE.Vector3();
   function mostraGuida() {
     if (schermo) { guidaSchermo.hidden = false; finestraComandi.mostra('telefono'); return; }
     if (!renderer.xr.isPresenting) return;
+    guidaVR.serie = controller.some((v) => manoDi(v.c)) ? 'mani' : 'controller';
     guidaVR.i = 0; disegnaGuidaVR();
     // A un metro davanti agli occhi, un po' sotto lo sguardo, rivolta verso chi guarda
     const m = guidaVR.m;
@@ -1105,6 +1289,7 @@ window.Motore = (function () {
   renderer.xr.addEventListener('sessionend', () => {
     mista = false;
     schermo = false; ar.hidden = true; guidaVR.m.visible = false; guidaDaMostrare = false;
+    trascinaTel = null; dueDita = null; ditaAR.clear(); afferra = null;
     pad.s.ax = [0, 0]; pad.d.ax = [0, 0];
     scene.add(libro); scene.add(tavolo);
     if (mondo) mondoScena.add(mondo.radice);
@@ -1308,21 +1493,29 @@ window.Motore = (function () {
       sostegno.banco.position.set(0, 0, leggio.pos.z - 0.2);
       sostegno.banco.scale.y = Math.max(0.2, leggio.altezza - POGGIO);
       // Il modellino si alza piano dalla pagina; poi si gira tenendo il grilletto e ruotando la mano
-      if (afferra) {
+      if (afferra && afferra.due) dueMani();
+      else if (afferra) {
         // La mano porta il modellino; un po' più del gesto, per arrivare lontano senza camminare
-        spostaMod.copy(afferra.base).addScaledVector(manoNelRig(afferra.c, vMano).sub(afferra.da), 1.6);
+        const dm = manoNelRig(afferra.c, vMano).sub(afferra.da);
+        if (afferra.mano) afferra.mosso = Math.max(afferra.mosso, dm.length());
+        spostaMod.copy(afferra.base).addScaledVector(dm, 1.6);
         limitaSposta();
       }
+      if (trascinaTel) seguiDito();
+      tocchiDito();
+      matMano.visible = !mista;
+      mani.forEach((h) => { if (h.visible) vestiMano(h); });
       leve(dt);
       const yMod = leggio.altezza + POS_MODELLO.sopra;
       if (modellino.visible) {
         salita = Math.min(1, salita + dt / 1.4);
         const e = salita * salita * (3 - 2 * salita);
         const s = spostaMod;
-        modellino.scale.setScalar(0.15 + 0.85 * e);
+        modellino.scale.setScalar((0.15 + 0.85 * e) * scalaMod);
+        presa.scale.set(scalaMod, 0.42 * scalaMod, scalaMod); anello.scale.setScalar(scalaMod);
         modellino.position.set(s.x * e, leggio.altezza + 0.04 + (POS_MODELLO.sopra - 0.04 + s.y) * e, -0.7 + (POS_MODELLO.z + s.z + 0.7) * e);
         presa.position.set(s.x, yMod + s.y, POS_MODELLO.z + s.z);
-        anello.position.set(s.x, yMod + s.y - 0.12, POS_MODELLO.z + s.z);
+        anello.position.set(s.x, yMod + s.y - 0.12 * scalaMod, POS_MODELLO.z + s.z);
         // Il fascio di luce esce dal libro: si spegne se il modellino è stato portato altrove
         sostegno.fascio.visible = s.lengthSq() < 0.0225;
         sostegno.fascio.position.set(0, leggio.altezza + 0.02 + (POS_MODELLO.sopra / 2) * e, -0.7 + (POS_MODELLO.z + 0.7) * e * 0.6);
@@ -1419,6 +1612,8 @@ window.Motore = (function () {
       lascia() { if (presaM) lasciaPresa(); },
       // Prova delle levette e della presa del libro, senza visore
       vr: { leve, unAsse, prendiLibro, seguiLibro, lasciaLibro, spostaMod, libroVR, postazione, presa: () => presaLibro, sali: () => { salita = 1; },
-        pad, leveSchermo, mostraGuida, chiudiGuida, disegnaGuidaVR, guidaVR, premiGuida, sfogliaGuida, SCHEDE, finestraComandi, ar, aggiornaSchermo, schermo: (si) => { schermo = si; ar.hidden = !si; aggiornaSchermo(); } } },
+        pad, leveSchermo, mostraGuida, chiudiGuida, disegnaGuidaVR, guidaVR, premiGuida, sfogliaGuida, SCHEDE, finestraComandi, ar, aggiornaSchermo, schermo: (si) => { schermo = si; ar.hidden = !si; aggiornaSchermo(); },
+        presaDiretta, lasciaDiretta, seguiDito, tocchiDito, dueMani, mani, ditaAR, afferra: () => afferra, trascinaTel: () => trascinaTel, dueDita: () => dueDita,
+        scalaMod: (s) => { if (s !== undefined) scalaMod = s; return scalaMod; }, mista: (si) => { mista = si; } } },
   };
 })();

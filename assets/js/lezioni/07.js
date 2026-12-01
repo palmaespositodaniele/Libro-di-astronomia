@@ -307,7 +307,7 @@
   /* In VR, a grandezza vera (come in «Al comando», tappa 8): il sestante sta su un leggio accanto a chi osserva.
      Si prende con una mano (tasto laterale o grilletto, con la mano vicina o puntandolo col raggio) e lo si porta
      all'occhio: allora davanti all'occhio compare il mirino. La levetta della mano che lo tiene lo regola:
-     avanti e indietro l'alidada, un grado a scatto; di lato il tamburo. Lasciato, torna sul leggio */
+     avanti e indietro l'alidada, che scorre finché la levetta resta spinta; di lato il tamburo. Lasciato, torna sul leggio */
   const inMano = new THREE.Group(); inMano.matrixAutoUpdate = false; inMano.visible = false;
   const sestanteMano = sestante(1, () => {}, null, { raggi: false });
   sestanteMano.rotation.y = -Math.PI / 2; sestanteMano.position.set(0, 0.03, -0.04);
@@ -425,7 +425,9 @@
     return !!vero.banco && vero.banco.poni(pr.dec / 600, pr.vetrini);
   }
   /* Levetta della mano che tiene il sestante (uguale in «Al comando»): di lato gira il tamburo, più veloce quanto più
-     si spinge (a fondo 30′ al secondo); avanti e indietro l'alidada, un grado a scatto. L'altra mano cammina e gira */
+     si spinge (a fondo 30′ al secondo); avanti e indietro l'alidada, continua finché la levetta resta spinta: più veloce
+     quanto più si spinge e quanto più a lungo (da 2°/s a 15°/s in un secondo e mezzo), un tocco di vibrazione a ogni grado.
+     Prima andava a scatti di 1° e bisognava spingere molte volte (segnalazione del docente, 1/12/2026). L'altra mano cammina e gira */
   function levaProva(f, ax, dt, c) {
     mani.set(c, f);
     if (pr.tiene !== c) return false;
@@ -433,7 +435,17 @@
       pr.acc += Math.sign(ax[0]) * Math.abs(ax[0]) ** 3 * 300 * dt;
       const n = Math.trunc(pr.acc); if (n) { pr.acc -= n; muovi(n); }
     }
-    if (Math.abs(ax[1]) > 0.6 && !pr.scatto) { pr.scatto = true; muovi(-Math.sign(ax[1]) * 600); vibraS(f, 0.35, 25); } else if (Math.abs(ax[1]) < 0.3) pr.scatto = false;
+    if (Math.abs(ax[1]) < 0.2) pr.tAli = 0;
+    else {
+      pr.tAli = (pr.tAli || 0) + dt;
+      const v = -Math.sign(ax[1]) * Math.abs(ax[1]) ** 2 * (2 + 13 * Math.min(1, pr.tAli / 1.5)); // gradi al secondo
+      pr.accA = (pr.accA || 0) + v * 600 * dt; // in decimi di primo
+      const n = Math.trunc(pr.accA);
+      if (n) {
+        pr.accA -= n; const g0 = Math.floor(pr.dec / 600); muovi(n);
+        if (Math.floor(pr.dec / 600) !== g0) vibraS(f, 0.2, 12); // un tocco a ogni grado
+      }
+    }
     return true;
   }
   const ponteProva = Scene.ponte({ frame: framaProva, leva: levaProva, extra: (radice) => radice.add(inMano, banco, leggioS) });
@@ -604,7 +616,7 @@
         ],
         dx: [
           { t: 'zona', id: 'lente', h: LH },
-          { t: 'zona', id: 'finestra', h: 360, testo: !vr ? '' : Motore.scalaVera() ? 'Il sestante è sul leggio accanto a te: prendilo (tasto laterale o grilletto) e portalo all\'occhio. Con la levetta di quella mano: avanti e indietro l\'alidada, un grado a scatto; di lato il tamburo.' : 'Vai a grandezza vera: il sestante ti aspetta su un leggio accanto a te.' },
+          { t: 'zona', id: 'finestra', h: 360, testo: !vr ? '' : Motore.scalaVera() ? 'Il sestante è sul leggio accanto a te: prendilo (tasto laterale o grilletto) e portalo all\'occhio. Con la levetta di quella mano: avanti e indietro l\'alidada, che scorre finché la tieni spinta; di lato il tamburo.' : 'Vai a grandezza vera: il sestante ti aspetta su un leggio accanto a te.' },
           ...bottoneScala(vr),
           { t: 'riquadro', size: 34, testo: istruzioni() },
         ],

@@ -128,6 +128,7 @@
   const vr = () => Motore.presente();
   const scala = () => (vr() ? [{ t: 'bottoni', h: 76, size: 34, lista: [{ id: 'vr:scala', testo: Motore.scalaVera() ? 'Torna al modellino' : 'Vai a grandezza vera', on: true }] }] : []);
   let puntato = null; let nomi = false;
+  const SCIE = [0, 1, 2, 4, 8, 12]; let scia = 0; // ore di scia delle stelle (0 = niente)
   const ponte = Scene.ponte({ guarda: 180, phi: 1.1 });
   const mondoPonte = () => { const m = ponte(); m.puntato = (n) => { puntato = n; Motore.ridisegna(); }; return m; };
 
@@ -161,6 +162,7 @@
     else if (id === 'adesso') Cielo.imposta({ data: Date.now(), corre: true, velocita: 1 });
     else if (id === 'occhio-' || id === 'occhio+') Cielo.imposta({ occhio: Math.max(1, Math.min(45, s.occhio + (id === 'occhio+' ? 1 : -1))) });
     else if (id === 'nomi') { nomi = !nomi; ponte().nomi(nomi); }
+    else if (id === 'scia-' || id === 'scia+') { scia = Math.max(0, Math.min(SCIE.length - 1, scia + (id === 'scia+' ? 1 : -1))); ponte().volta.scie(SCIE[scia]); }
     else if (id.startsWith('t:')) { const a = id.slice(2).split(',').find((x) => x.startsWith('astro:')); if (a) { puntato = a.slice(6); } }
     Motore.sporco();
   }
@@ -202,6 +204,8 @@
           { t: 'riquadro', size: 36, testo: statoCielo() },
           ...comandiTempo(),
           { t: 'bottoni', h: 80, size: 34, lista: [{ id: 'adesso', testo: 'Adesso' }, { id: 'nomi', testo: 'Nomi delle stelle', on: nomi }] },
+          { t: 'passo', id: 'scia', nome: 'Scia delle stelle', valore: SCIE[scia] ? `ultime ${SCIE[scia]} ${SCIE[scia] === 1 ? 'ora' : 'ore'}` : 'niente' },
+          { t: 'nota', testo: 'La scia è l\'arco percorso dalle stelle fino alla magnitudine 3,5, come in una foto a lunga posa. Guarda verso il polo.' },
         ],
         dx: [
           { t: 'zona', id: 'finestra', h: 820, testo: !vr() ? '' : Motore.scalaVera() ? 'Sei in controplancia. Punta una stella col controller: compare il nome.' : 'Il modellino è la sfera celeste di questo cielo. Vai a grandezza vera per stare sul ponte.' },

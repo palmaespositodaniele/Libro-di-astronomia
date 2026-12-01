@@ -156,6 +156,36 @@ window.Volta = (function () {
       }
     }
 
+    /* Scie delle stelle, come in una foto a lunga posa: l'arco che ogni stella ha percorso nelle ultime «ore»
+       di orologio. Nel riferimento dell'equatore la posizione dipende solo da LST − α: un'ora fa la stella
+       stava dove ora c'è il punto di uguale δ e α + 15°. Gli archi sono quindi fissi in eq e girano con il cielo */
+    let scia = null; let oreScia = 0;
+    const MAG_SCIA = 3.5;
+    function rifaiScia() {
+      if (scia) { eq.remove(scia); scia.geometry.dispose(); scia.material.dispose(); scia = null; }
+      if (!oreScia) return;
+      const L = oreScia * 15.0411 * RAD; // ore di orologio: il tempo siderale corre 15,0411° all'ora
+      const n = Math.max(4, Math.ceil(oreScia * 8));
+      const pos = []; const col = [];
+      ST.forEach((s, i) => {
+        if (s[3] > MAG_SCIA) return;
+        const v = vettori[i]; const ra = Math.atan2(v[1], v[0]); const cd = Math.hypot(v[0], v[1]); const z = v[2];
+        const c = tinta(s[4]); const a0 = Math.min(1, Math.max(0.25, (MAG_SCIA + 0.5 - s[3]) / 3));
+        const punto = (k) => { const r = ra + (L * k) / n; pos.push(cd * Math.cos(r) * R, cd * Math.sin(r) * R, z * R); col.push(c.r, c.g, c.b, a0 * (1 - 0.85 * (k / n))); };
+        for (let k = 0; k < n; k++) { punto(k); punto(k + 1); }
+      });
+      const gs = new THREE.BufferGeometry();
+      gs.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      gs.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+      scia = new THREE.LineSegments(gs, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+      scia.frustumCulled = false;
+      eq.add(scia);
+      luceScia();
+    }
+    // Di giorno le scie spariscono con le stelle
+    function luceScia() { if (scia) scia.material.opacity = Math.min(1, Math.max(0, (-stato.altSole - 3) / 9)); }
+    function scie(ore) { if (ore === oreScia) return; oreScia = ore; rifaiScia(); }
+
     const m = new THREE.Matrix4(); const sole = new THREE.Vector3(); const tmp = new THREE.Vector3();
     let ultimoCorpi = -1e15;
     const stato = { sole: new THREE.Vector3(0, -1, 0), altSole: -90 };
@@ -165,6 +195,7 @@ window.Volta = (function () {
       if (Math.abs(s.data - quando) > 864e5) {
         quando = s.data; vettori = Cielo.vettoriStelle(t); riposiziona(punti, vettori, R, magMax);
         Object.values(nomi).forEach((n) => { const v = vettori[n.i]; n.sfera.position.set(v[0] * R, v[1] * R, v[2] * R); });
+        if (scia) rifaiScia();
       }
       const lst = Cielo.tGamma(t) + s.lon;
       matriceLocale(eq.matrix, s.lat, lst); eq.matrixWorldNeedsUpdate = true;
@@ -204,6 +235,7 @@ window.Volta = (function () {
         const lim = -1.6 + luce * 8.1;
         punti.material.uniforms.uLimite.value = lim;
         corpi.pianeti.material.uniforms.uLimite.value = lim + 1.2;
+        luceScia();
       }
     }
     aggiorna(true);
@@ -214,7 +246,7 @@ window.Volta = (function () {
       if (corpi[nome]) return out.copy(corpi[nome].m.position).applyMatrix4(eq.matrix).normalize();
       return out.set(0, 1, 0);
     }
-    return { g, eq, punti, corpi, nomi, aggiorna, nomeVisibile, dove, stato, R };
+    return { g, eq, punti, corpi, nomi, aggiorna, nomeVisibile, dove, stato, R, scie };
   }
 
   /* Il mare sotto l'orizzonte marino, depresso dell'angolo i delle effemeridi; e la linea dell'orizzonte */
