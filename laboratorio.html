@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0B2545">
+<title>Laboratorio di astronomia</title>
+<link rel="stylesheet" href="assets/css/laboratorio.css?v=20261212a">
+</head>
+<body>
+
+<div id="scena"></div>
+
+<header class="barra ui">
+  <div class="titolo">
+    <h1 id="titolo">Laboratorio di astronomia</h1>
+    <p id="sottotitolo"></p>
+  </div>
+  <div class="azioni">
+    <a class="btn" id="btn-libro" href="index.html">← Libro</a>
+    <label class="scelta"><span class="nascosto">Esperienza</span><select id="moduli" class="btn"></select></label>
+    <button class="btn" id="btn-guida">Guida</button>
+    <button class="btn primario" id="btn-vr" disabled>Controllo il visore…</button>
+  </div>
+</header>
+
+<div id="avviso" class="ui" hidden>Per entrare in VR sul visore la pagina va aperta da un indirizzo https (per esempio GitHub Pages). Qui funziona solo sullo schermo.</div>
+
+<aside id="pannello" class="ui">
+  <button id="apri-chiudi" class="solo-telefono" aria-expanded="true">▾ Comandi</button>
+</aside>
+
+<div id="legenda" class="ui"></div>
+<div id="suggerimento" class="ui"></div>
+
+<dialog id="guida">
+  <h2>Come si usa</h2>
+  <ol id="guida-testo"></ol>
+  <p class="piede">Il cielo è calcolato con Astronomy Engine e il Bright Star Catalogue, come nel libro. Funziona anche senza internet: tutti i file sono nella cartella.</p>
+  <form method="dialog"><button class="btn primario">Ho capito</button></form>
+</dialog>
+
+<script src="assets/vendor/three.min.js"></script>
+<script src="assets/vendor/astronomy.browser.min.js"></script>
+<script src="assets/dati/stelle.js"></script>
+<script src="assets/js/tavola3d.js"></script>
+<script src="assets/js/cielo.js"></script>
+<script src="assets/js/volta.js"></script>
+<script src="assets/js/sestante3d.js"></script>
+<script src="assets/js/bussola3d.js"></script>
+<script src="assets/js/missioni-lab.js?v=20261212a"></script>
+<script src="assets/js/lab/lab.js?v=20261212a"></script>
+<script src="assets/js/lab/moto.js?v=20261212a"></script>
+<script src="assets/js/lab/coordinate.js?v=20261212a"></script>
+<script src="assets/js/lab/sole.js?v=20261212a"></script>
+<script src="assets/js/lab/tempo.js?v=20261212a"></script>
+<script src="assets/js/lab/luna.js?v=20261212a"></script>
+<script src="assets/js/lab/sestante.js?v=20261212a"></script>
+<script src="assets/js/lab/meridiana.js?v=20261212a"></script>
+<script src="assets/js/lab/rette.js?v=20261212a"></script>
+<script src="assets/js/lab/bussola.js?v=20261212a"></script>
+<script src="assets/js/lab/longitudine.js?v=20261212a"></script>
+<script>Lab.parti();</script>
+</body>
+</html>

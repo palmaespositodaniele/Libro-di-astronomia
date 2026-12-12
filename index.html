@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Astronomia nautica · Il cielo dal ponte</title>
 <link rel="preload" href="assets/fonts/atkinson-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/css/libro.css?v=20261202a">
+<link rel="stylesheet" href="assets/css/libro.css?v=20261211b">
 </head>
 <body>
 <div id="scena" role="img" aria-label="Libro aperto: tocca le pagine, oppure usa le frecce della tastiera per sfogliare"></div>
@@ -13,6 +13,7 @@
   <span id="avviso-vr"></span>
   <button class="solo-stretto" id="pagina-sx" type="button">Pagina sinistra</button>
   <button class="solo-stretto" id="pagina-dx" type="button">Pagina destra</button>
+  <a class="lab" id="apri-lab" href="laboratorio.html">Laboratorio</a>
   <button id="entra-vr" type="button" disabled>Entra in VR</button>
   <button id="entra-rm" type="button" hidden>Realtà mista</button>
 </div>
@@ -27,10 +28,10 @@
 <script src="assets/js/stemma.js"></script>
 <script src="assets/js/ambiente.js"></script>
 <script src="assets/js/comandi.js?v=20261202a"></script>
-<script src="assets/js/motore.js?v=20261202b"></script>
+<script src="assets/js/motore.js?v=20261211a"></script>
 <script src="assets/js/cielo.js"></script>
 <script src="assets/js/volta.js"></script>
-<script src="assets/js/scene.js"></script>
+<script src="assets/js/scene.js?v=20261211a"></script>
 <script src="assets/js/globo.js"></script>
 <script src="assets/js/carteggio.js"></script>
 <script src="assets/js/lezione.js"></script>
@@ -52,7 +53,7 @@
 <script src="assets/js/lezioni/14.js"></script>
 <script src="assets/js/lezioni/15.js"></script>
 <script src="assets/js/guardia.js"></script>
-<script src="assets/js/sezioni.js"></script>
+<script src="assets/js/sezioni.js?v=20261211a"></script>
 <script>
   // Le pagine sono disegnate su tela: i caratteri devono essere pronti prima
   Promise.all([

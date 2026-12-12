@@ -139,7 +139,7 @@
   }
   function statoCielo() {
     const s = Cielo.stato; const sole = Cielo.vistoDallaNave('Sole');
-    return `${Cielo.luogo()} · ${Cielo.giorno()} ore ${Cielo.ora()} UTC · Sole a ${Cielo.ang(sole.h)}`;
+    return `${Cielo.luogo()} · ${Cielo.giorno()} ore ${Cielo.ora().slice(0, 5)} UTC · Sole a ${Cielo.ang(sole.h)}`;
   }
   const VEL = [['ferma', 'Fermo', 0], ['1', '×1', 1], ['60', '×60', 60], ['600', '×600', 600]];
   function comandiTempo() {

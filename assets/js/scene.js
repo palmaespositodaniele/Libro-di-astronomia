@@ -14,6 +14,21 @@ window.Scene = (function () {
     return v;
   }
 
+  /* L'ora scritta sulla pagina segue il cielo che corre: senza questo restava ferma finché non si toccava
+     un pulsante, e poi saltava. Si ridisegna la pagina quando cambia il minuto, al più una volta al secondo
+     (ridisegnare costa, soprattutto nel visore), e mai mentre la pagina gira */
+  let oraScritta = ''; let ultimaPagina = 0;
+  function seguiOrologio() {
+    if (!Cielo.stato.corre) return;
+    const adesso = performance.now();
+    if (adesso - ultimaPagina < 1000) return;
+    const k = Cielo.giorno() + Cielo.ora().slice(0, 5);
+    if (k === oraScritta) return;
+    if (Motore.prove && Motore.prove.giro && Motore.prove.giro()) return;
+    oraScritta = k; ultimaPagina = adesso;
+    Motore.ridisegna();
+  }
+
   // Camera dentro la scena: guarda dal punto target nella direzione theta (azimut) e phi (dallo zenit); r è il campo visivo
   function camOcchio(cam, o) {
     cam.position.copy(o.target);
@@ -76,6 +91,7 @@ window.Scene = (function () {
           const corre = Cielo.scorri();
           let mosso = false;
           if (corre || vd.cambiato) { vd.cambiato = false; v.aggiorna(); mare.aggiorna(v.stato.altSole); s.v.aggiorna(); mosso = true; }
+          if (corre) seguiOrologio();
           if (opz.frame && opz.frame(dt)) mosso = true;
           return mosso;
         },
@@ -109,7 +125,7 @@ window.Scene = (function () {
           let mosso = false;
           if (corre || vd.cambiato) { vd.cambiato = false; s.v.aggiorna(); s2.v.aggiorna(); mosso = true; }
           conto += dt;
-          if (mosso && opz.ogni && conto > 0.3) { conto = 0; opz.ogni(); }
+          if (mosso && opz.ogni && conto > 1) { conto = 0; opz.ogni(); }
           return mosso;
         },
       };
@@ -143,7 +159,7 @@ window.Scene = (function () {
           let mosso = false;
           if (corre || vd.cambiato) { vd.cambiato = false; t.aggiorna(); t2.aggiorna(); mosso = true; }
           conto += dt;
-          if (mosso && opz.ogni && conto > 0.3) { conto = 0; opz.ogni(); }
+          if (mosso && opz.ogni && conto > 1) { conto = 0; opz.ogni(); }
           return mosso;
         },
       };

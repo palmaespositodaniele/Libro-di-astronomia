@@ -236,12 +236,27 @@ window.Motore = (function () {
     return { bottoni: [{ id: 'avanti', testo: puo ? 'Avanti ▶' : 'Salta ▶', on: puo }, ...ricentro], avviso: puo ? '' : prossimo.avviso };
   }
 
+  /* Firma di una pagina: la sua descrizione in testo. Se non è cambiata, la pagina non si ridisegna e non si
+     ricarica nella scheda grafica (ricaricarne una costa decine di millesimi: il cielo che gira andava a scatti).
+     Se la pagina contiene un disegno fatto da una funzione o un oggetto non semplice, la firma è nulla
+     e la pagina si ridisegna sempre, come prima */
+  function firma(l, voci, pie) {
+    let libera = true;
+    const s = JSON.stringify({ l, voci, pie, font: document.fonts ? document.fonts.status : '' }, (k, v) => {
+      if (typeof v === 'function' || (v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) !== Object.prototype)) libera = false;
+      return v;
+    });
+    return libera ? s : null;
+  }
   function dipingi(dest, sp) {
     const vecchio = spread; spread = sp;
     ['sx', 'dx'].forEach((l) => {
       const f = dest[l];
-      const r = Pagina.disegna(f.ctx, sp[l], { lato: l, piede: piede(l) });
-      f.zone = r.zone; f.trabocco = r.trabocco; f.testo = r.testo;
+      const pie = piede(l);
+      const fi = firma(l, sp[l], pie);
+      if (fi !== null && fi === f.firma) return;
+      const r = Pagina.disegna(f.ctx, sp[l], { lato: l, piede: pie });
+      f.zone = r.zone; f.trabocco = r.trabocco; f.testo = r.testo; f.firma = fi;
       f.tex.needsUpdate = true;
     });
     spread = vecchio;
@@ -858,7 +873,7 @@ window.Motore = (function () {
     c.add(manico);
     c.visible = false;
     // Una mano senza controller ha il suo raggio, ma non il manico disegnato
-    c.addEventListener('connected', (e) => { c.visible = true; c.userData.fonte = e.data; manico.visible = !e.data.hand; });
+    c.addEventListener('connected', (e) => { c.visible = true; c.userData.fonte = e.data; manico.visible = !e.data.hand; notaFonte(e.data); });
     c.addEventListener('disconnected', () => { c.visible = false; c.userData.fonte = null; });
     // Tasto laterale: si prende il modellino e lo si porta dove si vuole
     c.addEventListener('squeezestart', () => {
@@ -1071,6 +1086,13 @@ window.Motore = (function () {
   if (bRM) bRM.addEventListener('click', () => entra('immersive-ar'));
   // In realtà mista lo sfondo resta trasparente, tranne a grandezza vera
   const sfondoVR = (vera) => (mista && !vera ? null : new THREE.Color(COL.carta));
+  /* Resoconto dell'ultima sessione nel visore, scritto sotto i pulsanti quando si esce: che cosa ha concesso
+     il browser (mani, modo di fondo) e quali fonti sono arrivate. Serve a capire, sul visore vero, se le mani ci sono */
+  let diagVR = null;
+  function notaFonte(f) {
+    if (!diagVR || !f) return;
+    diagVR.fonti.add(f.hand ? `mano ${f.handedness}` : f.targetRayMode === 'screen' ? 'dito sullo schermo' : `controller ${f.handedness}`);
+  }
 
   /* Comandi -------------------------------------------------------------------
      Una finestra li spiega: cambia fra telefono (tocchi e levette sullo schermo) e visore (controller).
@@ -1264,6 +1286,9 @@ window.Motore = (function () {
   renderer.xr.addEventListener('sessionstart', () => {
     scene.remove(tavolo);
     scene.background = sfondoVR(false);
+    // In realtà mista il fondo va cancellato trasparente: il motore è creato senza trasparenza, e alcuni visori
+    // dichiarano il fondo «opaque» anche con le camere accese: senza questo si vede nero invece della stanza
+    renderer.setClearAlpha(mista ? 0 : 1);
     postazione.add(libro);
     interno.position.x = 0;
     leggio.modo = 'libro'; leggio.altezza = 1.05; vrScala = 'modello';
@@ -1277,6 +1302,9 @@ window.Motore = (function () {
     finestra.visible = false;
     // Telefono: il browser mostra sopra la scena le levette e i tasti
     const s = renderer.xr.getSession();
+    const feat = s && s.enabledFeatures;
+    diagVR = { tipo: mista ? 'realtà mista' : 'VR', fondo: (s && s.environmentBlendMode) || 'non detto', mani: feat ? (feat.includes('hand-tracking') ? 'concesse' : 'non concesse') : 'non dichiarate', fonti: new Set() };
+    if (s) Array.from(s.inputSources || []).forEach(notaFonte);
     schermo = !!(s && s.domOverlayState);
     ar.hidden = !schermo; guidaSchermo.hidden = true; guidaVR.m.visible = false;
     pad.modo = null;
@@ -1287,6 +1315,11 @@ window.Motore = (function () {
     if (!Libro.stato('vr').guida) { if (schermo) mostraGuida(); else guidaDaMostrare = true; }
   });
   renderer.xr.addEventListener('sessionend', () => {
+    if (diagVR) {
+      const d = diagVR; diagVR = null;
+      avvisoVR.textContent = `Ultima sessione (${d.tipo}): fondo ${d.fondo}; mani ${d.mani}; arrivati: ${d.fonti.size ? [...d.fonti].join(', ') : 'nessun controller e nessuna mano'}.`;
+    }
+    renderer.setClearAlpha(1);
     mista = false;
     schermo = false; ar.hidden = true; guidaVR.m.visible = false; guidaDaMostrare = false;
     trascinaTel = null; dueDita = null; ditaAR.clear(); afferra = null;
