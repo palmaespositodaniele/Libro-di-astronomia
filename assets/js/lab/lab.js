@@ -375,6 +375,7 @@ window.Lab = (function () {
     vista.h = clamp(vista.h + (e.clientY - d.y) * 0.15 * k, -30, 90);
     mosso += Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y);
     d.x = e.clientX; d.y = e.clientY; volo = null;
+    if (bussola.on && mosso > 6) spegniBussola();      // girare il cielo a mano spegne la bussola
     applicaVista();
   });
   function lascia(e) {
@@ -419,7 +420,7 @@ window.Lab = (function () {
     return p;
   }
   function bottoneSotto(p, uv) {
-    const px = uv.x * p.canvas.width; const py = (1 - uv.y) * p.canvas.height;
+    const px = uv.x * p.canvas.width; const py = (1 - uv.y) * p.canvas.height * (p.k || 1);     // k: parte visibile (menù ridotto)
     return p.bottoni.find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) || null;
   }
   // bottoni a righe: ogni voce [id, testo, azione, colore]
@@ -474,10 +475,21 @@ window.Lab = (function () {
     c.addEventListener('disconnected', () => { c.userData.src = null; mirino.visible = false; });
     c.addEventListener('selectstart', () => premi(c));
     c.addEventListener('selectend', () => {
+      if (c.userData.conGrip) return;
       const pr = c.userData.presa; if (!pr) return;
-      c.userData.presa = null; pr.fine();
-      if (pr.totale < 0.5) tocco(c.userData.raggio0);           // grilletto premuto e lasciato senza girare: un tocco
-      sporco = true;
+      c.userData.presa = null; if (pr.fine) pr.fine();
+      if (pr.totale !== undefined && pr.totale < 0.5) tocco(c.userData.raggio0);           // grilletto premuto e lasciato senza girare: un tocco
+      sporco = true; menuSporco = true;
+    });
+    // tasto laterale sul menù volante (o sul grafico): lo prende e lo sposta
+    c.addEventListener('squeezestart', () => {
+      if (!sessione || !menuAttivo) return;
+      const h = colpo(c);
+      if (h && (h.p === menu || h.p === pGrafico)) { c.userData.presa = prendiMenu(c, h); c.userData.conGrip = true; vibra(c, 0.3, 25); }
+    });
+    c.addEventListener('squeezeend', () => {
+      if (!c.userData.conGrip) return;
+      c.userData.presa = null; c.userData.conGrip = false;
     });
     scene.add(c);
     const grip = renderer.xr.getControllerGrip(i);
@@ -506,7 +518,9 @@ window.Lab = (function () {
     if (h) {
       const b = bottoneSotto(h.p, h.uv);
       if (!b) return;
-      b.azione(); pannelliSporchi = true; sporco = true; vibra(c, 0.35, 30);
+      if (b.presa) { const pr = b.presa(c, h); if (pr) c.userData.presa = pr; }
+      else if (b.azione) b.azione();
+      pannelliSporchi = true; sporco = true; menuSporco = true; vibra(c, 0.35, 30);
       return;
     }
     // nessun pannello: un astro da afferrare (si gira il cielo tenendo premuto), o un tocco
@@ -523,11 +537,17 @@ window.Lab = (function () {
       const h = colpo(c);
       u.raggio.scale.z = h ? h.dist : 3;
       u.mirino.visible = !!h;
-      if (h) { u.mirino.position.copy(h.punto); const b = bottoneSotto(h.p, h.uv); if (b) nuovo[b.id] = true; }
+      if (h) { u.mirino.position.copy(h.punto); const b = bottoneSotto(h.p, h.uv); if (b) { const i = pannelli.indexOf(h.p); (nuovo[i] = nuovo[i] || {})[b.id] = true; } }
     });
-    const vecchio = pComandi.hover; let cambiato = Object.keys(nuovo).length !== Object.keys(vecchio).length;
-    Object.keys(nuovo).forEach((k) => { if (!vecchio[k]) cambiato = true; });
-    if (cambiato) { pComandi.hover = nuovo; pComandi.disegna(pComandi); }
+    // ogni pannello ridisegna i suoi tasti accesi solo quando cambiano
+    pannelli.forEach((p, i) => {
+      if (!p.mesh.visible) return;
+      const n = nuovo[i] || {}; const vecchio = p.hover; let cambiato = Object.keys(n).length !== Object.keys(vecchio).length;
+      Object.keys(n).forEach((k) => { if (!vecchio[k]) cambiato = true; });
+      if (!cambiato) return;
+      p.hover = n;
+      if (p === menu) menuSporco = true; else if (p.bottoni.length) p.disegna(p);
+    });
   }
   // levette: il modulo decide cosa fanno
   function levette(dt) {
@@ -562,13 +582,16 @@ window.Lab = (function () {
       await renderer.xr.setSession(s);
       sessione = s;
       camera.clearViewOffset();
-      pannelli.forEach((p) => { p.mesh.visible = true; });
+      pannelli.forEach((p) => { p.mesh.visible = p !== menu; });
+      attivaMenu(true);           // tutti i comandi del pannello nel menù volante
       missSporche = true; pannelliSporchi = true; sporco = true;
       document.body.classList.add('immersivo');
       try { if (s.supportedFrameRates && s.updateTargetFrameRate && Array.from(s.supportedFrameRates).indexOf(72) >= 0) s.updateTargetFrameRate(72); } catch (e) { /* facoltativo */ }
       s.addEventListener('end', () => {
         sessione = null;
+        attivaMenu(false);
         pannelli.forEach((p) => { p.mesh.visible = false; });
+        controller.forEach((c) => { c.userData.presa = null; c.userData.conGrip = false; });
         controller.forEach((c) => { c.userData.mirino.visible = false; });
         document.body.classList.remove('immersivo');
         renderer.xr.setReferenceSpaceType('local-floor');
@@ -611,6 +634,74 @@ window.Lab = (function () {
     $('b-torna').addEventListener('click', () => via(false));
     aggiorna();
     if (prefLab.essenziale && $('missioni')) $('missioni').open = false;
+    preparaBussola();
+  }
+
+  /* ---------- bussola: su telefono e tablet la vista segue il dispositivo, orientato con il nord vero ----------
+     Si guarda dove punta il retro del dispositivo (la fotocamera): alpha, beta, gamma dell'orientamento assoluto
+     (Android: deviceorientationabsolute; iPhone e iPad: deviceorientation con webkitCompassHeading, dopo il permesso).
+     I sensori danno il nord magnetico: il cielo è orientato sul nord vero, quindi si aggiunge la declinazione
+     magnetica d del luogo (Est positiva), che chi usa il laboratorio legge sulla carta. Senza d il cielo è
+     ruotato di d. Trascinare il cielo con un dito spegne la bussola. */
+  const bussola = { on: false, ev: null, dati: false, v: null, offIOS: null, decl: +(prefLab.decl || 0) };
+  const PUO_BUSSOLA = 'DeviceOrientationEvent' in window && (TELEFONO || navigator.maxTouchPoints > 1);
+  function preparaBussola() {
+    if (!PUO_BUSSOLA) return;
+    const c = pannello.querySelector('.comuni');
+    c.insertAdjacentHTML('beforeend', '<button id="b-bussola" title="La vista segue il telefono o il tablet: punta il dispositivo verso il cielo">Bussola</button>');
+    c.insertAdjacentHTML('afterend', '<div class="riquadro" id="bussola-box" hidden><div class="stato" id="bussola-stato"></div>'
+      + '<div class="cursore"><label for="bussola-d">Declinazione magnetica d <output id="bussola-od"></output></label>'
+      + '<input type="range" id="bussola-d" min="-30" max="30" step="0.5"><small>I sensori trovano il nord magnetico; il cielo usa il nord vero: Nv = Nm + d. Leggi d sulla carta nautica del luogo (Est positiva). Trascinare il cielo spegne la bussola.</small></div></div>');
+    $('b-bussola').addEventListener('click', () => (bussola.on ? spegniBussola() : accendiBussola()));
+    $('bussola-d').value = bussola.decl;
+    $('bussola-d').addEventListener('input', () => { bussola.decl = +$('bussola-d').value; prefLab.decl = bussola.decl; salvaPreferenze(); scriviBussola(); });
+    scriviBussola();
+  }
+  function scriviBussola(msg) {
+    if (!$('b-bussola')) return;
+    $('b-bussola').classList.toggle('attivo', bussola.on);
+    $('bussola-box').hidden = !bussola.on && !msg;
+    const d = bussola.decl;
+    $('bussola-od').textContent = d === 0 ? '0°' : String(Math.abs(d)).replace('.', ',') + '° ' + (d > 0 ? 'E' : 'W');
+    $('bussola-stato').textContent = msg || (bussola.dati ? 'Bussola accesa: punta il dispositivo verso il cielo' : 'In attesa dei sensori…');
+    $('bussola-stato').style.color = msg ? '#f4b63f' : bussola.dati ? '#5fe0a0' : '#93a7ba';
+  }
+  async function accendiBussola() {
+    if (!window.isSecureContext) { scriviBussola('La bussola funziona solo con un indirizzo https'); return; }
+    // iPhone e iPad chiedono il permesso; altrove la risposta può mancare o essere «no» anche se i dati arrivano: si prova comunque
+    let permesso = 'granted';
+    try { if (typeof DeviceOrientationEvent.requestPermission === 'function') permesso = await DeviceOrientationEvent.requestPermission(); } catch (e) { permesso = 'errore'; }
+    bussola.ev = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    bussola.on = true; bussola.dati = false; bussola.v = null; bussola.offIOS = null; volo = null;
+    window.addEventListener(bussola.ev, suBussola);
+    scriviBussola();
+    setTimeout(() => { if (bussola.on && !bussola.dati) { spegniBussola(); scriviBussola(permesso !== 'granted' ? 'Permesso negato: consenti «Movimento e orientamento» nelle impostazioni del browser e riprova' : 'Questo dispositivo non dà la bussola: niente sensore magnetico o niente dati dal browser'); } }, 3000);
+  }
+  function spegniBussola() {
+    if (bussola.ev) window.removeEventListener(bussola.ev, suBussola);
+    bussola.on = false; scriviBussola();
+  }
+  const vBus = new THREE.Vector3();
+  function suBussola(e) {
+    if (!bussola.on || renderer.xr.isPresenting || e.alpha === null || e.beta === null) return;
+    let alfa = e.alpha;
+    if (bussola.ev === 'deviceorientation') {
+      if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) {
+        // iPhone/iPad: alpha è relativo; la prua magnetica è giusta col dispositivo poco inclinato, poi si tiene lo scarto
+        if (Math.abs(e.beta) < 60 && Math.abs(e.gamma) < 60 || bussola.offIOS === null) bussola.offIOS = ((360 - e.webkitCompassHeading - e.alpha) % 360 + 360) % 360;
+        alfa = e.alpha + bussola.offIOS;
+      } else if (!e.absolute) return;           // orientamento relativo: senza nord non serve
+    }
+    const a = alfa * RAD; const b = e.beta * RAD; const g = (e.gamma || 0) * RAD;
+    const sa = Math.sin(a); const ca = Math.cos(a); const sb = Math.sin(b); const cb = Math.cos(b); const sg = Math.sin(g); const cg = Math.cos(g);
+    // retro del dispositivo (−z) nella terna terrestre: x Est, y Nord, z alto (rotazione Z-X'-Y'' delle specifiche W3C)
+    const est = -(ca * sg + sa * sb * cg); const nord = -(sa * sg - ca * sb * cg); const alto = -cb * cg;
+    vBus.set(est, alto, nord).normalize();
+    if (!bussola.v) bussola.v = vBus.clone(); else bussola.v.lerp(vBus, 0.3).normalize();
+    if (!bussola.dati) { bussola.dati = true; scriviBussola(); }
+    vista.az = (Math.atan2(bussola.v.x, bussola.v.z) / RAD + bussola.decl + 360) % 360;
+    vista.h = clamp(Math.asin(clamp(bussola.v.y, -1, 1)) / RAD, -30, 90);
+    volo = null; applicaVista();
   }
   // Scritte e segni del cielo: «Segni ×» li ingrandisce; con il campo stretto (cannocchiale) restano della stessa misura sullo schermo
   let kSegni = -1; let tSegni = 0;
@@ -629,7 +720,7 @@ window.Lab = (function () {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
     if (M && M.tasto && M.tasto(e.key)) { e.preventDefault(); return; }
     const passo = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key];
-    if (passo) { vista.az += passo[0]; vista.h = clamp(vista.h + passo[1], -30, 90); applicaVista(); e.preventDefault(); }
+    if (passo) { if (bussola.on) spegniBussola(); vista.az += passo[0]; vista.h = clamp(vista.h + passo[1], -30, 90); applicaVista(); e.preventDefault(); }
   });
 
   // parametri dell'indirizzo: ?m=modulo&da=sezione del libro
@@ -654,6 +745,7 @@ window.Lab = (function () {
     pannello.insertAdjacentHTML('beforeend', M.html);
     preparaMissioni();
     comandiComuni();
+    preparaSchede();
     if (M.largo) { pannello.classList.add('largo'); document.body.classList.add('largo'); }
     $('legenda').innerHTML = M.legenda || '';
     $('legenda').hidden = !M.legenda;
@@ -661,10 +753,81 @@ window.Lab = (function () {
     $('suggerimento').textContent = (M.suggerimento || 'Trascina il cielo per guardarti intorno') + ' · ' + tocchi;
     $('guida-testo').innerHTML = M.guida
       + `<li><strong>Tocca il cielo:</strong> ${tocchi}. Un tocco su una stella con nome, sul Sole, sulla Luna, sullo zenit o su un polo celeste mostra che cos'è, con altezza e azimut. Afferrando il Sole, la Luna o una stella col nome scritto e trascinandola, il cielo gira attorno all'asse del mondo: il tempo va avanti o indietro (15° di cielo ogni ora circa).</li>`
-      + '<li><strong>Nel visore:</strong> sei in controplancia, guardati intorno. Il grilletto preme i pulsanti dei pannelli; puntato su un astro lo tocca, e tenendolo premuto mentre giri il controller lo trascini.</li>';
+      + '<li><strong>Nel visore:</strong> sei in controplancia, guardati intorno. Tutti i comandi sono nel menù volante, a schede: il grilletto preme i tasti, sui cursori tieni premuto e scorri. Il menù si prende per la barra in alto (grilletto) o con il tasto laterale, e la levetta lo avvicina o lo allontana; il tasto A o X lo richiama davanti a te. Puntato su un astro, il grilletto lo tocca; tenendolo premuto mentre giri il controller lo trascini.</li>';
     pComandi = creaPannello(0.88, 1.04, 1000, 1180, new THREE.Vector3(-1.1, 1.25, -0.9), 0.75, M.vrComandi, M.bottoni || []);
     pGrafico = creaPannello(1.12, 0.74, 1150, 763, new THREE.Vector3(1.15, 1.3, -0.9), -0.75, M.vrGrafico);
     if (missioni.length) { pMissioni = creaPannello(0.88, 0.42, 1000, 477, new THREE.Vector3(-1.1, 1.98, -0.9), 0.75, disegnaMissioniVR); pMissioni.mesh.rotation.order = 'YXZ'; pMissioni.mesh.rotation.x = -0.2; }
+    creaMenu();
+  }
+
+  /* ---------- schede del pannello sullo schermo ----------
+     Come il menù del visore: lo stato e la frase restano fissi in alto, sotto una fila di schede
+     (Situazione, una per ogni titolo h2, Missioni, Approfondimenti). Si vede una scheda alla volta.
+     Nel visore (body.immersivo) le schede non nascondono niente: il menù volante legge tutto il pannello. */
+  var schedeDOM = [], blocchiDOM = [], schedaDOM = null;
+  function nomeBreve(k) { return k.replace(/\s*\([^)]*\)\s*$/, '').trim() || k; }
+  function preparaSchede() {
+    var fissi = ['apri-chiudi', 'stato', 'frase', 'bussola-box'], miss = $('missioni'), chiave = 'Situazione', ordineS = ['Situazione'];
+    Array.prototype.slice.call(pannello.children).forEach(function (el) {
+      if (el.classList.contains('comuni') || fissi.indexOf(el.id) >= 0 || el === miss) return;
+      var k, h = el.firstElementChild;
+      if (el.tagName === 'H2') { chiave = el.textContent.trim(); k = chiave; }
+      else if (el.tagName === 'DETAILS') k = 'Approfondimenti';
+      else if (h && h.tagName === 'H2') k = h.textContent.trim();       // un blocco con il suo titolo (tenuta al mare)
+      else k = chiave;
+      if (ordineS.indexOf(k) < 0) ordineS.push(k);
+      el.dataset.scheda = k; blocchiDOM.push(el);
+    });
+    var barra = document.createElement('div');
+    barra.className = 'schede'; barra.setAttribute('role', 'tablist'); barra.setAttribute('aria-label', 'Parti del pannello');
+    var dopo = $('frase') || $('stato') || $('apri-chiudi');
+    dopo.parentNode.insertBefore(barra, dopo.nextSibling);
+    if (miss) { miss.dataset.scheda = 'Missioni'; miss.open = true; barra.parentNode.insertBefore(miss, barra.nextSibling); blocchiDOM.push(miss); ordineS.splice(1, 0, 'Missioni'); }
+    var ia = ordineS.indexOf('Approfondimenti'); if (ia >= 0) { ordineS.splice(ia, 1); ordineS.push('Approfondimenti'); }
+    schedeDOM = ordineS.map(function (k) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = nomeBreve(k); b.title = k; b.setAttribute('role', 'tab');
+      b.addEventListener('click', function () { scegliScheda(k); });
+      barra.appendChild(b);
+      return { k: k, b: b };
+    });
+    if (miss) disegnaMissioniDOM();
+    var ricordata = (prefLab.schede || {})[M.id];
+    scegliScheda(ordineS.indexOf(ricordata) >= 0 ? ricordata : 'Situazione', true);
+    aggiornaSchede();
+    setInterval(function () { if (!document.body.classList.contains('immersivo')) aggiornaSchede(); }, 400);   // anche quando cambia solo il pannello (pannello essenziale, un modo)
+  }
+  function scegliScheda(k, inizio) {
+    schedaDOM = k;
+    blocchiDOM.forEach(function (el) { el.classList.toggle('fuori-scheda', el.dataset.scheda !== k); });
+    schedeDOM.forEach(function (s) {
+      s.b.classList.toggle('attivo', s.k === k); s.b.setAttribute('aria-selected', String(s.k === k));
+      // sul telefono la fila scorre: la scheda scelta resta in vista
+      if (s.k === k && s.b.parentNode) { var fila = s.b.parentNode; fila.scrollLeft = Math.max(0, s.b.offsetLeft - fila.offsetLeft - 20); }
+    });
+    if (!inizio) {
+      prefLab.schede = prefLab.schede || {}; prefLab.schede[M.id] = k; salvaPreferenze();
+      var barra = pannello.querySelector('.schede'); if (barra && pannello.scrollTop > barra.offsetTop) pannello.scrollTop = barra.offsetTop - 8;
+      ridimensiona();
+    }
+    sporco = true;          // i grafici della scheda si ridisegnano con la loro misura vera
+  }
+  // una scheda i cui blocchi sono tutti nascosti (per esempio un modo non scelto) sparisce
+  function aggiornaSchede() {
+    var cambia = false, nuova = null;
+    schedeDOM.forEach(function (s) {
+      // col pannello essenziale gli approfondimenti (details) non si vedono: la loro scheda sparisce
+      var ess = pannello.classList.contains('essenziale');
+      var vis = blocchiDOM.some(function (el) { return el.dataset.scheda === s.k && !el.hidden && !(ess && el.tagName === 'DETAILS' && !el.classList.contains('missioni')); });
+      if (vis && s.b.hidden && s.vista) nuova = nuova || s;           // appena comparsa (per esempio un altro caso scelto)
+      s.b.hidden = !vis; s.vista = true;
+      if (!vis && s.k === schedaDOM) cambia = true;
+    });
+    if (cambia) {
+      var p = nuova || schedeDOM.filter(function (s) { return !s.b.hidden && s.k !== 'Missioni' && s.k !== 'Approfondimenti'; })[0]
+        || schedeDOM.filter(function (s) { return !s.b.hidden; })[0];
+      if (p) scegliScheda(p.k, true);
+    }
   }
 
   /* ---------- missioni: si spuntano da sole e il libro le ritrova (libroAstro.v1, lezioni[n].lab) ---------- */
@@ -696,6 +859,7 @@ window.Lab = (function () {
     const n = quanteFatte();
     box.querySelector('summary').textContent = 'Missioni: ' + n + ' su ' + missioni.length + (n === missioni.length ? ' · tutte compiute' : '');
     box.querySelector('ol').innerHTML = missioni.map((q) => '<li' + (fatteM[q.id] ? ' class="fatta"' : '') + '>' + q.testo + '</li>').join('');
+    schedeDOM.forEach((s) => { if (s.k === 'Missioni') s.b.textContent = 'Missioni ' + n + '/' + missioni.length + (n === missioni.length ? ' ✓' : ''); });
   }
   function suono() {
     try {
@@ -756,6 +920,435 @@ window.Lab = (function () {
     p.tex.needsUpdate = true;
   }
 
+  /* ---------- menù volante (realtà mista nel visore) ----------
+     Copia dal pannello della pagina tutti i comandi del modulo (pulsanti, cursori, scelte, valori, missioni)
+     e li mette su una tavola che si sposta come il libro: la si prende per la barra in alto (grilletto)
+     o con il tasto laterale; il tasto A o X la richiama davanti a sé.
+     Come nella nave-laboratorio di Logistica 4, senza il plastico (qui il laboratorio è il cielo intorno). */
+  var MW = 1200, MH = 940, MLARGO = 0.78, MALTO = MLARGO * MH / MW, TESTA = 104;
+  var menu = null, menuAttivo = false, menuRidotto = false, schedaMenu = null, scorriMenu = {}, menuSporco = true, tMenu = 0;
+  var graficoMenu = true, posaMenu = 0, posGraf0 = null, modScelto = 0, premutoA = {};
+  var vM = new THREE.Vector3();
+  var caselle = [];                 // qui i cursori non hanno la casella «oltre il fondo scala»
+  function allinea() {}
+
+  function spento(el) {
+    if (el.hidden) return true;
+    var cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden';
+  }
+  function righeDi(el) {           // il testo di un riquadro, andando a capo dove la pagina va a capo
+    var righe = [''];
+    (function giu(n) {
+      n.childNodes.forEach(function (c) {
+        if (c.nodeType === 3) righe[righe.length - 1] += c.textContent;
+        else if (c.nodeType !== 1 || spento(c)) return;
+        else if (c.tagName === 'BR') righe.push('');
+        else if (/^(DIV|P|LI|H3|H4)$/.test(c.tagName)) { righe.push(''); giu(c); righe.push(''); }
+        else giu(c);
+      });
+    })(el);
+    return righe.map(function (s) { return s.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  }
+  function casellaDi(r) { for (var i = 0; i < caselle.length; i++) if (caselle[i].r === r) return caselle[i]; return null; }
+  function sceltaDOM(s, nome) {
+    function vai(d) {
+      var n = s.options.length, i = s.selectedIndex;
+      for (var k = 0; k < n; k++) { i = (i + d + n) % n; if (!s.options[i].disabled) break; }
+      s.selectedIndex = i;
+      s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return { t: 'scelta', nome: nome, testo: function () { var o = s.options[s.selectedIndex]; return o ? o.textContent.trim() : '—'; }, prec: function () { vai(-1); }, succ: function () { vai(1); } };
+  }
+  function tastoDOM(el) {
+    return {
+      testo: function () { return el.textContent.replace(/\s+/g, ' ').trim(); },
+      attivo: function () { return el.classList.contains('attivo') || el.getAttribute('aria-pressed') === 'true'; },
+      spento: function () { return el.disabled; },
+      azione: function () { el.click(); }
+    };
+  }
+  function tastoV(testo, azione, attivo, sp) { return { testo: testo, azione: azione, attivo: attivo, spento: sp }; }
+
+  // il pannello della pagina, letto com'è adesso: schede (una per titolo h2) con le loro voci
+  function leggiPannello() {
+    var cur = { nome: 'Situazione', chiave: 'situazione', voci: [] }, schede = [cur];
+    function aggiungi(v) { cur.voci.push(v); }
+    function visita(el) {
+      if (el.nodeType !== 1 || spento(el)) return;
+      var tag = el.tagName, id = el.id, cl = el.classList;
+      if (cl.contains('comuni') || cl.contains('missioni') || cl.contains('schede') || id === 'apri-chiudi' || id === 'stato' || id === 'frase') return;
+      if (tag === 'H2') { var n = el.textContent.trim(); cur = { nome: n, chiave: n, voci: [] }; schede.push(cur); return; }
+      if (tag === 'H3' || tag === 'H4') { aggiungi({ t: 'sotto', testo: el.textContent.trim() }); return; }
+      if (tag === 'TABLE') {          // una tabella di valori (per esempio gli orologi di bordo): una riga di testo per riga
+        var rt = []; Array.prototype.forEach.call(el.rows, function (r) {
+          var cs = Array.prototype.map.call(r.cells, function (c) { return c.textContent.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+          if (cs.length) rt.push(cs.join('  ·  '));
+        });
+        if (rt.length) aggiungi({ t: 'testo', righe: rt });
+        return;
+      }
+      if (/^(DETAILS|CANVAS|P|SMALL|UL|OL|SVG|IMG|FORM|SPAN)$/.test(tag)) return;
+      if (tag === 'DL') {
+        var coppie = [];
+        el.querySelectorAll('dt').forEach(function (dt) {
+          var dd = dt.nextElementSibling;
+          if (dd && !spento(dt.parentElement) && !spento(dt)) coppie.push([dt.textContent.trim(), dd.textContent.trim(), dd.style.color || '']);
+        });
+        if (coppie.length) aggiungi({ t: 'valori', coppie: coppie });
+        return;
+      }
+      if (cl.contains('cursore') || cl.contains('spunta') || tag === 'LABEL') {
+        var r = el.querySelector('input[type=range]'), s = el.querySelector('select'), k = el.querySelector('input[type=checkbox]');
+        var lab = tag === 'LABEL' ? el : el.querySelector('label'), out = el.querySelector('output');
+        var nome = lab ? lab.textContent.replace(/\s+/g, ' ').trim() : '';
+        if (out && out.textContent.trim()) nome = nome.replace(out.textContent.replace(/\s+/g, ' ').trim(), '').trim();
+        if (r) { aggiungi({ t: 'cursore', r: r, nome: nome, val: out ? out.textContent.trim() : r.value, c: casellaDi(r) }); return; }
+        if (s) { aggiungi(sceltaDOM(s, nome)); return; }
+        if (k) { aggiungi({ t: 'spunta', k: k, nome: nome }); return; }
+      }
+      if (cl.contains('riquadro')) { var righe = righeDi(el); if (righe.length) aggiungi({ t: 'testo', righe: righe }); return; }
+      if (cl.contains('stato')) { var ts = el.textContent.replace(/\s+/g, ' ').trim(); if (ts) aggiungi({ t: 'testo', righe: [ts] }); return; }
+      if (tag === 'BUTTON') {
+        var ult = cur.voci[cur.voci.length - 1];
+        if (ult && ult.t === 'tasti' && ult.padre === el.parentElement) ult.b.push(tastoDOM(el));
+        else aggiungi({ t: 'tasti', padre: el.parentElement, b: [tastoDOM(el)] });
+        return;
+      }
+      if (tag === 'SELECT') { aggiungi(sceltaDOM(el, '')); return; }
+      if (tag === 'INPUT') {
+        if (el.type === 'range') aggiungi({ t: 'cursore', r: el, nome: el.getAttribute('aria-label') || '', val: el.value, c: casellaDi(el) });
+        else if (el.type === 'checkbox') aggiungi({ t: 'spunta', k: el, nome: el.getAttribute('aria-label') || '' });
+        return;
+      }
+      for (var i = 0; i < el.children.length; i++) visita(el.children[i]);
+    }
+    for (var i = 0; i < pannello.children.length; i++) visita(pannello.children[i]);
+    schede = schede.filter(function (s) { return s.voci.length; });
+    if (missioni.length) schede.push({ nome: 'Missioni ' + quanteFatte() + '/' + missioni.length, chiave: 'missioni', voci: [{ t: 'missioni' }] });
+    schede.push({ nome: 'Visore', chiave: 'visore', voci: vociVisore() });
+    return schede;
+  }
+  function vociVisore() {
+    return [
+      { t: 'tasti', b: [
+        tastoV(function () { return $('b-segni').textContent; }, function () { $('b-segni').click(); }, function () { return (prefLab.segni || 1) > 1; }),
+        tastoV(function () { return graficoMenu ? 'Nascondi il grafico' : 'Mostra il grafico'; }, function () { graficoMenu = !graficoMenu; pGrafico.mesh.visible = graficoMenu; })
+      ] },
+      { t: 'sotto', testo: 'Un\'altra esperienza (si esce dal visore e si riapre)' },
+      { t: 'scelta', nome: '', testo: function () { var m = moduli[ordine[modScelto]]; return m.menu || m.titolo; },
+        prec: function () { modScelto = (modScelto - 1 + ordine.length) % ordine.length; }, succ: function () { modScelto = (modScelto + 1) % ordine.length; } },
+      { t: 'tasti', b: [tastoV('Apri questa esperienza', function () { var dove = '?m=' + ordine[modScelto]; esci(); setTimeout(function () { location.search = dove; }, 300); }, null, function () { return ordine[modScelto] === M.id; })] },
+      { t: 'sotto', testo: 'Come si usa' },
+      { t: 'testo', righe: [
+        'Grilletto: premi i tasti; sul cursore tieni premuto e scorri. Puntato su un astro lo tocca; tenendolo premuto e girando il controller lo trascini.',
+        'Barra in alto del menù (grilletto) o tasto laterale sul menù: lo prendi e lo porti dove vuoi; con la levetta lo avvicini o lo allontani.',
+        'Tasto A o X: il menù torna davanti a te.'
+      ].concat(M.tocchi ? ['Nel cielo: ' + M.tocchi + '.'] : []) }
+    ];
+  }
+  // disegno
+  function taglia(x, t, w) {
+    if (x.measureText(t).width <= w) return t;
+    while (t.length > 1 && x.measureText(t + '…').width > w) t = t.slice(0, -1);
+    return t + '…';
+  }
+  function righeMax(x, t, w, n) {
+    var r = righeTesto(x, t, w);
+    if (r.length > n) { r = r.slice(0, n); r[n - 1] = taglia(x, r[n - 1] + ' …', w); }
+    return r;
+  }
+  function testoDi(v) { return typeof v === 'function' ? v() : v; }
+  function disegnaTasto(x, b, testo, su, attivo, sp, forte) {
+    x.globalAlpha = sp ? 0.35 : 1;
+    x.fillStyle = su && !sp ? '#C9A227' : attivo ? '#8a6d12' : forte ? '#24548f' : '#1d4272';
+    rr(x, b.x, b.y, b.w, b.h, 14); x.fill();
+    x.lineWidth = attivo ? 5 : 3; x.strokeStyle = attivo ? '#f4c542' : 'rgba(201,162,39,0.55)'; x.stroke();
+    x.fillStyle = su && !sp ? '#0B2545' : '#FBFAF4';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    var f = 30; x.font = '700 ' + f + 'px Atkinson, sans-serif';
+    var righe = righeTesto(x, testo, b.w - 24);
+    if (righe.length > 1) { f = 26; x.font = '700 ' + f + 'px Atkinson, sans-serif'; righe = righeMax(x, testo, b.w - 20, Math.max(1, Math.floor((b.h - 10) / 30))); }
+    righe.forEach(function (r, i) { x.fillText(r, b.x + b.w / 2, b.y + b.h / 2 + 2 + (i - (righe.length - 1) / 2) * (f + 4)); });
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.globalAlpha = 1;
+  }
+  function perRiga(v, x) {
+    var n = v.b.length, lungo = false;
+    x.font = '700 30px Atkinson, sans-serif';
+    v.b.forEach(function (b) { if (x.measureText(testoDi(b.testo)).width > 250) lungo = true; });
+    var k = n <= 3 ? n : n === 4 ? (lungo ? 2 : 4) : 3;
+    return lungo ? Math.min(k, 2) : k;
+  }
+  function altezzaVoce(x, v, w) {
+    switch (v.t) {
+      case 'sotto': return 46;
+      case 'tasti': var k = perRiga(v, x), r = Math.ceil(v.b.length / k); return r * 84 + (r - 1) * 12;
+      case 'cursore': return 146;
+      case 'scelta': return v.nome ? 140 : 84;
+      case 'spunta': return 84;
+      case 'valori': return Math.ceil(v.coppie.length / 3) * 86 - 8;
+      case 'testo': x.font = '400 28px Atkinson, sans-serif'; var n = 0; v.righe.forEach(function (r) { n += righeTesto(x, r, w - 36).length; }); return n * 38 + 28;
+      case 'missioni': x.font = '400 30px Atkinson, sans-serif'; var a = 0; missioni.forEach(function (q) { a += righeTesto(x, q.testo, w - 70).length * 40 + 18; }); return a;
+    }
+    return 0;
+  }
+  function passoDi(r) {
+    var mn = parseFloat(r.min), mx = parseFloat(r.max), st = parseFloat(r.step) || 0;
+    var d = (mx - mn) / 40;
+    return st > 0 ? Math.max(st, Math.round(d / st) * st) : d;
+  }
+  function poniRange(r, v, c) {
+    var mn = parseFloat(r.min), st = parseFloat(r.step) || 0;
+    if (st > 0) v = mn + Math.round((v - mn) / st) * st;
+    var lim = c ? parseFloat(c.n.max) : parseFloat(r.max);
+    v = clamp(v, mn, Math.max(parseFloat(r.max), lim));
+    v = parseFloat(v.toFixed(6));
+    if (c && v > parseFloat(r.max)) { c.n.value = String(v); c.n.dispatchEvent(new Event('change', { bubbles: true })); }
+    else { r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true })); }
+    sporco = true; menuSporco = true;
+  }
+  // un tasto che, tenuto premuto, si ripete (− e + dei cursori)
+  function presaRipeti(fai) {
+    return function (c) {
+      fai(); var t0 = performance.now(), ult = t0;
+      return { muovi: function () { var t = performance.now(); if (t - t0 > 450 && t - ult > 90) { ult = t; fai(); vibra(c, 0.12, 25); } } };
+    };
+  }
+  function disegnaVoce(x, v, cx, y, w, h, pre, B, dentro, hover) {
+    function tasto(id, bx, by, bw, bh, testo, az, attivo, sp, forte) {
+      var b = { id: pre + id, x: bx, y: by, w: bw, h: bh };
+      if (typeof az === 'function') b.azione = az; else if (az) b.presa = az.presa;
+      if (sp) { b.azione = null; b.presa = null; }
+      disegnaTasto(x, b, testo, !!hover[b.id], attivo, sp, forte);
+      if (dentro(b) && !sp) B.push(b);
+      return b;
+    }
+    if (v.t === 'sotto') {
+      x.fillStyle = '#f4c542'; x.font = '700 28px Bitter, serif';
+      x.fillText(taglia(x, v.testo, w), cx, y + 32);
+      return;
+    }
+    if (v.t === 'tasti') {
+      var k = perRiga(v, x), gap = 12, bw = (w - gap * (k - 1)) / k;
+      v.b.forEach(function (t, j) {
+        var r = Math.floor(j / k), cI = j % k;
+        tasto('t' + j, cx + cI * (bw + gap), y + r * 96, bw, 84, testoDi(t.testo), function () { t.azione(); },
+          t.attivo ? t.attivo() : false, t.spento ? t.spento() : false);
+      });
+      return;
+    }
+    if (v.t === 'cursore') {
+      var r = v.r, mn = parseFloat(r.min), mx = parseFloat(r.max), val = parseFloat(r.value), c = v.c;
+      var fuori = c && val > c.max0 + 1e-9;
+      x.font = '700 34px Atkinson, sans-serif'; x.textAlign = 'right';
+      x.fillStyle = fuori ? '#f4c542' : '#FBFAF4';
+      var vt = (v.val || r.value) + (fuori ? ' · oltre' : ''); x.fillText(vt, cx + w, y + 36);
+      var lv = x.measureText(vt).width;
+      x.textAlign = 'left'; x.font = '400 28px Atkinson, sans-serif'; x.fillStyle = '#c9d6e2';
+      x.fillText(taglia(x, v.nome || 'Valore', w - lv - 24), cx, y + 36);
+      var by = y + 56, bh = 84, bx0 = cx + 104, bw = w - 208;
+      tasto('meno', cx, by, 92, bh, '−', { presa: presaRipeti(function () { poniRange(r, parseFloat(r.value) - passoDi(r), c); }) });
+      var mxP = c ? parseFloat(c.n.max) : mx;
+      tasto('piu', cx + w - 92, by, 92, bh, '+', { presa: presaRipeti(function () { poniRange(r, parseFloat(r.value) + passoDi(r), c); }) }, false, val >= mxP - 1e-9);
+      // la barra: si preme e si scorre
+      var bar = { id: pre + 'barra', x: bx0, y: by, w: bw, h: bh };
+      bar.presa = function (cc, hh) {
+        function poni(uvx) { var u = clamp((uvx * MW - bar.x) / bar.w, 0, 1); poniRange(r, mn + u * (mx - mn), null); }
+        poni(hh.uv.x);
+        return { muovi: function () { var h2 = cc && colpo(cc); if (h2 && h2.p === menu) poni(h2.uv.x); }, fine: function () { r.dispatchEvent(new Event('change', { bubbles: true })); } };
+      };
+      var su = !!hover[bar.id], u = clamp((val - mn) / (mx - mn || 1), 0, 1), my = by + bh / 2;
+      x.fillStyle = su ? '#2c5a91' : '#16375f'; rr(x, bx0, by, bw, bh, 14); x.fill();
+      x.fillStyle = '#3a5f8a'; rr(x, bx0 + 24, my - 7, bw - 48, 14, 7); x.fill();
+      x.fillStyle = fuori ? '#f4c542' : '#C9A227'; rr(x, bx0 + 24, my - 7, (bw - 48) * u, 14, 7); x.fill();
+      x.beginPath(); x.arc(bx0 + 24 + (bw - 48) * u, my, su ? 28 : 24, 0, Math.PI * 2); x.fillStyle = '#FBFAF4'; x.fill();
+      x.lineWidth = 5; x.strokeStyle = '#C9A227'; x.stroke();
+      if (dentro(bar)) B.push(bar);
+      return;
+    }
+    if (v.t === 'scelta') {
+      var y0 = y;
+      if (v.nome) { x.font = '400 28px Atkinson, sans-serif'; x.fillStyle = '#c9d6e2'; x.fillText(taglia(x, v.nome, w), cx, y + 34); y0 = y + 56; }
+      tasto('prec', cx, y0, 92, 84, '◂', function () { v.prec(); });
+      tasto('mezzo', cx + 104, y0, w - 208, 84, v.testo(), function () { v.succ(); }, false, false, true);
+      tasto('succ', cx + w - 92, y0, 92, 84, '▸', function () { v.succ(); });
+      return;
+    }
+    if (v.t === 'spunta') {
+      tasto('k', cx, y, w, 84, (v.k.checked ? '☑  ' : '☐  ') + v.nome, function () { v.k.click(); }, v.k.checked);
+      return;
+    }
+    if (v.t === 'valori') {
+      var cw = (w - 24) / 3;
+      v.coppie.forEach(function (cp, j) {
+        var X = cx + (j % 3) * (cw + 12), Y = y + Math.floor(j / 3) * 86;
+        x.fillStyle = '#12335c'; rr(x, X, Y, cw, 78, 10); x.fill();
+        x.font = '400 22px Atkinson, sans-serif'; x.fillStyle = '#93a7ba'; x.fillText(taglia(x, cp[0], cw - 24), X + 12, Y + 28);
+        x.font = '700 30px Atkinson, sans-serif'; x.fillStyle = cp[2] || '#FBFAF4'; x.fillText(taglia(x, cp[1], cw - 24), X + 12, Y + 64);
+      });
+      return;
+    }
+    if (v.t === 'testo') {
+      x.fillStyle = '#12335c'; rr(x, cx, y, w, h, 12); x.fill();
+      x.font = '400 28px Atkinson, sans-serif'; x.fillStyle = '#e6edf3';
+      var yy = y + 42;
+      v.righe.forEach(function (r) { righeTesto(x, r, w - 36).forEach(function (s) { x.fillText(s, cx + 18, yy); yy += 38; }); });
+      return;
+    }
+    if (v.t === 'missioni') {
+      var ym = y;
+      missioni.forEach(function (q) {
+        var ok = !!fatteM[q.id];
+        x.font = '700 34px Atkinson, sans-serif'; x.fillStyle = ok ? '#5fe0a0' : '#93a7ba'; x.fillText(ok ? '✓' : '○', cx + 6, ym + 34);
+        x.font = '400 30px Atkinson, sans-serif'; x.fillStyle = ok ? '#bfe9d2' : '#e6edf3';
+        var rr2 = righeTesto(x, q.testo, w - 70);
+        rr2.forEach(function (s, i) { x.fillText(s, cx + 56, ym + 34 + i * 40); });
+        ym += rr2.length * 40 + 18;
+      });
+    }
+  }
+  function disegnaMenu(p) {
+    var x = p.x, W = MW, H = MH, B = [], hover = p.hover;
+    p.bottoni = B;
+    x.clearRect(0, 0, W, H);
+    x.fillStyle = '#0B2545'; rr(x, 4, 4, W - 8, (menuRidotto ? TESTA : H) - 8, 22); x.fill();
+    x.lineWidth = 5; x.strokeStyle = lampo > 0 ? '#5fe0a0' : 'rgba(201,162,39,0.85)'; x.stroke();
+    // testata: è la maniglia del menù
+    var tasti = [
+      { id: 'h-esci', w: 120, testo: 'Esci', az: function () { esci(); } },
+      { id: 'h-riduci', w: 150, testo: menuRidotto ? 'Apri ▾' : 'Riduci ▴', az: function () { riduciMenu(!menuRidotto); } },
+      { id: 'h-grafico', w: 160, testo: 'Grafico', az: function () { graficoMenu = !graficoMenu; pGrafico.mesh.visible = graficoMenu; }, attivo: graficoMenu }
+    ];
+    var xb = W - 20;
+    tasti.forEach(function (t) {
+      xb -= t.w; var b = { id: t.id, x: xb, y: 16, w: t.w, h: 74, azione: t.az };
+      disegnaTasto(x, b, t.testo, !!hover[b.id], !!t.attivo, false); B.push(b); xb -= 12;
+    });
+    var man = { id: 'maniglia', x: 8, y: 8, w: xb - 8, h: TESTA - 12, presa: function (c, h) { return prendiMenu(c, h); } };
+    x.fillStyle = hover.maniglia ? 'rgba(201,162,39,0.22)' : 'rgba(255,255,255,0.05)'; rr(x, man.x, man.y, man.w, man.h, 16); x.fill();
+    x.fillStyle = hover.maniglia ? '#f4c542' : '#93a7ba';
+    for (var i = 0; i < 3; i++) for (var j = 0; j < 2; j++) { x.beginPath(); x.arc(36 + j * 16, 34 + i * 17, 5, 0, Math.PI * 2); x.fill(); }
+    x.fillStyle = '#f4c542'; x.font = '700 36px Bitter, serif'; x.fillText(taglia(x, M.titolo, man.w - 90), 80, 50);
+    x.fillStyle = '#93a7ba'; x.font = '400 22px Atkinson, sans-serif'; x.fillText(taglia(x, 'Afferra qui per spostare il menù · A o X lo richiama', man.w - 90), 80, 84);
+    B.push(man);
+    if (!menuRidotto) {
+      // la situazione, sempre in vista
+      var st = $('stato'), fr = $('frase'), y = TESTA + 44;
+      x.font = '700 32px Atkinson, sans-serif'; x.fillStyle = lampo > 0 ? '#5fe0a0' : (st && st.style.color) || '#f4c542';
+      x.fillText(taglia(x, lampo > 0 ? '✓ Missione compiuta' : st ? st.textContent.trim() : (M.sottotitolo || ''), W - 60), 30, y);
+      if (fr && fr.textContent.trim()) {
+        x.font = '400 25px Atkinson, sans-serif'; x.fillStyle = '#c9d6e2';
+        righeMax(x, fr.textContent.replace(/\s+/g, ' ').trim(), W - 60, 2).forEach(function (r, i) { x.fillText(r, 30, y + 38 + i * 32); });
+      }
+      var schede = leggiPannello(), att = null;
+      schede.forEach(function (s) { if (s.chiave === schedaMenu) att = s; });
+      if (!att) att = schede[0];
+      schedaMenu = att.chiave;
+      // schede a sinistra
+      var ty0 = TESTA + 124, ty1 = H - 20, gapT = 10, ht = Math.min(88, (ty1 - ty0 - gapT * (schede.length - 1)) / schede.length);
+      schede.forEach(function (s, i) {
+        var b = { id: 's:' + s.chiave, x: 18, y: ty0 + i * (ht + gapT), w: 270, h: ht, azione: function () { schedaMenu = s.chiave; } };
+        disegnaTasto(x, b, s.nome, !!hover[b.id], s === att, false, true); B.push(b);
+      });
+      // contenuto della scheda
+      var cx = 306, cw = W - cx - 22, cy0 = ty0, cy1 = H - 20;
+      var alti = att.voci.map(function (v) { return altezzaVoce(x, v, cw); });
+      var tot = alti.reduce(function (a, b) { return a + b + 16; }, -16);
+      var serve = tot > cy1 - cy0, basso = serve ? cy1 - 92 : cy1;
+      var off = clamp(scorriMenu[att.chiave] || 0, 0, Math.max(0, tot - (basso - cy0)));
+      scorriMenu[att.chiave] = off;
+      var dentro = function (b) { return b.y >= cy0 - 2 && b.y + b.h <= basso + 2; };
+      x.save(); x.beginPath(); x.rect(cx - 8, cy0 - 8, cw + 16, basso - cy0 + 16); x.clip();
+      var yv = cy0 - off;
+      att.voci.forEach(function (v, i) {
+        if (yv + alti[i] > cy0 - 20 && yv < basso + 20) disegnaVoce(x, v, cx, yv, cw, alti[i], att.chiave + ':' + i + ':', B, dentro, hover);
+        yv += alti[i] + 16;
+      });
+      x.restore();
+      if (serve) {
+        var pag = basso - cy0, bw2 = (cw - 12) / 2;
+        var su = { id: 'su', x: cx, y: cy1 - 80, w: bw2, h: 80, azione: function () { scorriMenu[att.chiave] = off - pag * 0.7; } };
+        var giu = { id: 'giu', x: cx + bw2 + 12, y: cy1 - 80, w: bw2, h: 80, azione: function () { scorriMenu[att.chiave] = off + pag * 0.7; } };
+        disegnaTasto(x, su, '▲ Su', !!hover.su, false, off <= 0); if (off > 0) B.push(su);
+        disegnaTasto(x, giu, '▼ Giù  (' + Math.round(100 * Math.min(1, (off + pag) / tot)) + '%)', !!hover.giu, false, off + pag >= tot - 1); if (off + pag < tot - 1) B.push(giu);
+      }
+    }
+    p.tex.needsUpdate = true;
+  }
+  function riduciMenu(on) {
+    menuRidotto = on;
+    var k = on ? TESTA / MH : 1;
+    menu.k = k; menu.mesh.scale.y = k;
+    menu.tex.repeat.set(1, k); menu.tex.offset.set(0, 1 - k);
+    // il grafico resta appeso alla stessa altezza, anche col menù ridotto
+    pGrafico.mesh.scale.y = 0.55 / k;
+    pGrafico.mesh.position.y = -(0.74 * 0.55 / 2) / k;
+    menuSporco = true;
+  }
+  function testaUtente() { return vM.setFromMatrixPosition((renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).matrixWorld).clone(); }
+  function guardaTesta() { menu.mesh.lookAt(testaUtente()); }
+  function posaMenuDavanti() {
+    var cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+    var H = testaUtente(), f = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld);
+    f.y = 0; if (f.lengthSq() < 1e-4) f.set(0, 0, -1); f.normalize();
+    var dx = new THREE.Vector3(-f.z, 0, f.x);
+    menu.mesh.position.copy(H).addScaledVector(f, 0.62).addScaledVector(dx, -0.3);
+    menu.mesh.position.y -= 0.08;
+    guardaTesta();
+  }
+  // prendere il menù (barra in alto col grilletto, o tasto laterale): segue il raggio, guarda sempre chi lo usa
+  function prendiMenu(c, h) {
+    if (!c) return null;
+    var dist = h.dist, off = menu.mesh.position.clone().sub(h.punto), t = performance.now();
+    return {
+      muovi: function () {
+        var adesso = performance.now(), dt = Math.min(0.1, (adesso - t) / 1000); t = adesso;
+        var gp = c.userData.src && c.userData.src.gamepad;
+        if (gp && gp.axes.length >= 2) { var ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1]; if (Math.abs(ay) > 0.2) dist = clamp(dist - ay * dt * 0.8, 0.25, 2.5); }
+        var r = raggioDi(c);
+        menu.mesh.position.copy(r.origin).addScaledVector(r.direction, dist).add(off);
+        guardaTesta();
+      }
+    };
+  }
+  function attivaMenu(on) {
+    if (!menu) return;
+    menuAttivo = on; menu.mesh.visible = on;
+    if (on) {
+      pComandi.mesh.visible = false; if (pMissioni) pMissioni.mesh.visible = false;
+      menu.mesh.add(pGrafico.mesh);
+      var gw = 1.12 * 0.55, gh = 0.74 * 0.55, a = 0.45;
+      pGrafico.mesh.scale.setScalar(0.55);
+      pGrafico.mesh.rotation.set(0, a, 0);
+      pGrafico.mesh.position.set(-(MLARGO / 2 + 0.03 + gw / 2 * Math.cos(a)), -gh / 2, gw / 2 * Math.sin(a));
+      pGrafico.mesh.visible = graficoMenu;
+      riduciMenu(false);
+      modScelto = Math.max(0, ordine.indexOf(M.id));
+      posaMenu = 5; menuSporco = true;
+    } else {
+      scene.add(pGrafico.mesh);
+      pGrafico.mesh.scale.setScalar(1); pGrafico.mesh.position.copy(posGraf0); pGrafico.mesh.rotation.set(0, -0.75, 0);
+    }
+  }
+  // tasto A o X: il menù torna davanti
+  function richiamo() {
+    var s = renderer.xr.getSession(); if (!s) return;
+    for (var j = 0; j < s.inputSources.length; j++) {
+      var src = s.inputSources[j], gp = src.gamepad; if (!gp) continue;
+      var giu = !!(gp.buttons[4] && gp.buttons[4].pressed), k = src.handedness;
+      if (giu && !premutoA[k]) { posaMenuDavanti(); if (menuRidotto) riduciMenu(false); menuSporco = true; }
+      premutoA[k] = giu;
+    }
+  }
+  function creaMenu() {
+    menu = creaPannello(MLARGO, MALTO, MW, MH, new THREE.Vector3(0, 1.3, -0.7), 0, disegnaMenu);
+    menu.mesh.geometry.translate(0, -MALTO / 2, 0);        // l'origine è il bordo in alto: riducendo, la testata resta dov'è
+    // il menù e il grafico stanno sempre sopra la scena (anche sopra i segni, che si vedono attraverso lo scafo)
+    [menu, pGrafico].forEach(function (p) { p.mesh.material.depthTest = false; p.mesh.material.depthWrite = false; p.mesh.renderOrder = 2000; });
+    controller.forEach(function (c) { c.userData.mirino.material.depthTest = false; c.userData.mirino.renderOrder = 2001; });
+    posGraf0 = pGrafico.mesh.position.clone();
+  }
+
   /* ---------- avvio ---------- */
   const orologio = new THREE.Clock(); let attesa = 0;
   function avvia() {
@@ -769,6 +1362,20 @@ window.Lab = (function () {
       window.pannelliVR = pannelli;
       vista.az = 0; vista.h = 8; vista.fov = 75; applicaVista();
       setInterval(() => { pComandi.disegna(pComandi); pGrafico.disegna(pGrafico); if (pMissioni) pMissioni.disegna(pMissioni); }, 250);
+    }
+    if (location.hash === '#menu') {          // per controllare il menù volante senza visore
+      document.body.classList.add('immersivo');   // come nel visore: le schede dello schermo non nascondono niente
+      pGrafico.mesh.visible = true; attivaMenu(true); posaMenu = 0;
+      window.menuProva = {
+        p: menu,
+        premi(id, u) {
+          const b = menu.bottoni.filter((q) => q.id === id)[0]; if (!b) return 'manca ' + id;
+          if (b.presa) { const pr = b.presa(null, { uv: { x: (b.x + (u || 0.5) * b.w) / MW } }); if (pr && pr.fine) pr.fine(); } else b.azione();
+          M.dom(); disegnaMenu(menu); return 'ok';
+        },
+        ids: () => menu.bottoni.map((q) => q.id),
+      };
+      setInterval(() => { if (sporco) { try { M.dom(); } catch (e) { console.error(e); } } disegnaMenu(menu); }, 250);
     }
     renderer.setAnimationLoop(() => {
       const dt = Math.min(orologio.getDelta(), 0.1); const vr = renderer.xr.isPresenting;
@@ -787,13 +1394,19 @@ window.Lab = (function () {
       avanzaVolo(dt);
       if (sporco) {
         M.scena();
-        if (!vr) M.dom();
+        if (!vr) { M.dom(); aggiornaSchede(); } else if (menuAttivo) M.dom();       // il menù volante legge i valori dal pannello
         sporco = false; pannelliSporchi = true;
       }
       if (vr) {
         aggiornaPuntatori();
         attesa += dt;
-        if (pannelliSporchi && attesa > 0.15) { pComandi.disegna(pComandi); pGrafico.disegna(pGrafico); pannelliSporchi = false; attesa = 0; }
+        if (menuAttivo) {
+          if (posaMenu > 0 && --posaMenu === 0) posaMenuDavanti();
+          richiamo();
+          tMenu += dt;
+          if ((menuSporco || pannelliSporchi || missSporche || lampo > 0) && tMenu > 0.12) { menu.disegna(menu); menuSporco = false; tMenu = 0; }
+        }
+        if (pannelliSporchi && attesa > 0.15) { if (!menuAttivo) pComandi.disegna(pComandi); pGrafico.disegna(pGrafico); pannelliSporchi = false; attesa = 0; }
         if (pMissioni && missSporche) { pMissioni.disegna(pMissioni); missSporche = false; }
       }
       aggiornaInfo(dt);

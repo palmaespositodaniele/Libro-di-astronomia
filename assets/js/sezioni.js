@@ -64,9 +64,12 @@
           ? { t: 'voce', n: '★', id: 'sez:guardia:0', pronta: true, fatta: stato('guardia').fatta, testo: 'Guardia notturna' }
           : { t: 'voce', n: '★', pronta: false, testo: 'Guardia notturna (in preparazione)' },
         { t: 'spazio', h: 14 },
+        { t: 'bottoni', h: 100, size: 40, lista: [{ id: 'lab:indice', testo: 'Laboratorio digitale', on: true }] },
         { t: 'bottoni', h: 96, lista: [{ id: 'sez:stelle:0', testo: 'Le tue stelle' }, { id: 'sez:crediti:0', testo: 'Fonti e crediti' }] },
         { t: 'disegno', h: 0, fn: firma },
       ],
+      // il laboratorio parte dal primo modulo; dal suo menu si sceglie l'esperienza, e «Libro» torna qui
+      azione(id) { if (id === 'lab:indice') location.href = 'laboratorio.html?da=indice'; },
     }],
   });
 

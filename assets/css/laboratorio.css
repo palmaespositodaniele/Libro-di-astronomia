@@ -254,3 +254,18 @@ details.missioni li.fatta::marker { content: '✓  '; }
 #pannello.via { display: none; }
 #b-torna { position: fixed; right: 12px; top: 12px; z-index: 6; }
 @media (min-width: 821px) { body.senza-pannello .barra { right: 140px; } body.senza-pannello #suggerimento { transform: translateX(-50%); } }
+
+/* schede del pannello: una parte alla volta, lo stato resta in alto */
+.schede { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 12px; padding: 0 0 10px; border-bottom: 2px solid var(--inchiostro); }
+.schede button { border: 1.5px solid var(--inchiostro); background: #fff; color: var(--inchiostro); border-radius: 16px;
+  padding: 6px 11px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1.2; }
+.schede button:hover { background: var(--carta-2); }
+.schede button.attivo { background: var(--inchiostro); color: var(--carta); }
+.schede button:focus-visible { outline: 3px solid var(--ocra); outline-offset: 2px; }
+body:not(.immersivo) #pannello .fuori-scheda { display: none !important; }
+#pannello [data-scheda] > h2:first-child, #pannello h2[data-scheda] { margin-top: 4px; }
+#pannello details.missioni[data-scheda] { margin-top: 0; }
+@media (max-width: 820px) {
+  .schede { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .schede button { flex: none; padding: 8px 12px; }
+}
